@@ -65,6 +65,9 @@ pub struct Bench {
     lang: String,
     pub sets: Vec<Set>,
     threads: usize,
+    /// How much a changed word in clean text weighs. At 40, one in 400 is as
+    /// bad as leaving a tenth of the typos in.
+    alarm: f64,
 }
 
 impl Bench {
@@ -118,6 +121,7 @@ impl Bench {
             lang,
             sets,
             threads,
+            alarm: 40.0,
         })
     }
 
@@ -215,9 +219,7 @@ impl Bench {
             if s.before * 200 > s.words {
                 s.after as f64 / s.before as f64
             } else {
-                // One new error per 200 clean words weighs as much as leaving
-                // half of the typos in.
-                100.0 * s.after.saturating_sub(s.before) as f64 / s.words.max(1) as f64
+                self.alarm * s.after.saturating_sub(s.before) as f64 / s.words.max(1) as f64
             }
         };
         scores.iter().map(one).sum::<f64>() / scores.len() as f64
@@ -325,13 +327,15 @@ impl Bench {
 }
 
 /// `eval` and `tune`: `<model> <files...> [--limit N] [--threads N]
-/// [--options file] [--show N] [--rounds N] [--out file]`
+/// [--options file] [--show N] [--rounds N] [--out file] [--only names]
+/// [--alarm weight]`
 pub fn main(tune: bool, args: &[&str]) -> Res<()> {
     let mut files = vec![];
     let (mut limit, mut threads, mut show, mut rounds) = (usize::MAX, 4, 0, 3);
     let mut options = Options::default();
     let mut out = "build/options.json";
     let mut only = "";
+    let mut alarm = 40.0;
     let mut it = args[1..].iter();
     while let Some(&a) = it.next() {
         let mut value = || it.next().copied().ok_or(format!("{a} needs a value"));
@@ -342,11 +346,13 @@ pub fn main(tune: bool, args: &[&str]) -> Res<()> {
             "--rounds" => rounds = value()?.parse()?,
             "--out" => out = value()?,
             "--only" => only = value()?,
+            "--alarm" => alarm = value()?.parse()?,
             "--options" => options = serde_json::from_str(&std::fs::read_to_string(value()?)?)?,
             _ => files.push(a),
         }
     }
-    let bench = Bench::load(Path::new(args[0]), &files, limit, threads)?;
+    let mut bench = Bench::load(Path::new(args[0]), &files, limit, threads)?;
+    bench.alarm = alarm;
     if tune {
         options = bench.tune(options, rounds, only, Path::new(out))?;
     }

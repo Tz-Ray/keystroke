@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/keystroke-core", "crates/keystroke-build"]
+members = ["crates/keystroke-core", "crates/keystroke-build", "crates/keystroke-py", "crates/keystroke-wasm"]
+# The bindings need Python or a WebAssembly target: build them by name.
+default-members = ["crates/keystroke-core", "crates/keystroke-build"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,3 +19,10 @@ panic = "abort"
 
 [profile.dev]
 opt-level = 1
+
+# For measuring while developing: nearly as fast, much quicker to build.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

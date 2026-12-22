@@ -171,6 +171,13 @@ struct Partial {
     rank: f32,
 }
 
+impl Partial {
+    #[inline]
+    fn key(&self) -> u64 {
+        (self.chain as u64) << 32 | self.node as u64
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Chain {
     word: WordId,
@@ -201,13 +208,19 @@ impl Layer {
         self.best = f32::INFINITY;
     }
 
+    /// Adds to a layer still ahead.
     #[inline]
-    fn add(&mut self, p: Partial, width: f32) {
-        if p.rank > self.best + width {
+    fn push(&mut self, p: Partial, width: f32) {
+        self.add(p, self.best + width);
+        self.best = self.best.min(p.rank);
+    }
+
+    #[inline]
+    fn add(&mut self, p: Partial, limit: f32) {
+        if p.rank > limit {
             return;
         }
-        self.best = self.best.min(p.rank);
-        match self.at.entry((p.chain as u64) << 32 | p.node as u64) {
+        match self.at.entry(p.key()) {
             std::collections::hash_map::Entry::Occupied(e) => {
                 let old = &mut self.items[*e.get() as usize];
                 if p.cost < old.cost {
@@ -290,17 +303,18 @@ impl Trie {
             before: 0,
             length: 0,
         });
-        scratch.layers[0].add(new(0, 0, 0.0), o.width);
+        scratch.layers[0].push(new(0, 0, 0.0), o.width);
         for i in 0..=n {
             let mut here = std::mem::take(&mut scratch.layers[i % 3]);
+            // Nothing worse than the last partial word kept may join this layer.
+            let mut limit = here.best + o.width;
             if here.items.len() > o.beam {
-                here.items
-                    .select_nth_unstable_by(o.beam, |a, b| a.rank.total_cmp(&b.rank));
+                here.items.select_nth_unstable_by(o.beam, |a, b| a.rank.total_cmp(&b.rank));
+                limit = limit.min(here.items[o.beam].rank);
                 here.items.truncate(o.beam);
                 here.at.clear();
                 for (k, p) in here.items.iter().enumerate() {
-                    here.at
-                        .insert((p.chain as u64) << 32 | p.node as u64, k as u32);
+                    here.at.insert(p.key(), k as u32);
                 }
             }
             // Skipped keys stay at the same press, so the list grows as we go.
@@ -308,7 +322,7 @@ impl Trie {
             while k < here.items.len() {
                 let p = here.items[k];
                 k += 1;
-                if p.rank > here.best + o.width {
+                if p.rank > limit {
                     continue;
                 }
                 let inside = p.node != 0 && Some(p.node) != self.endings;
@@ -318,25 +332,25 @@ impl Trie {
                     if s == ENDING {
                         continue;
                     }
-                    here.add(new(c, p.chain, p.cost + channel.del(t, prev, s)), o.width);
+                    here.add(new(c, p.chain, p.cost + channel.del(t, prev, s)), limit);
                     if i < n {
                         let cost = p.cost + channel.sub(t, s, got[i]);
-                        scratch.layers[(i + 1) % 3].add(new(c, p.chain, cost), o.width);
+                        scratch.layers[(i + 1) % 3].push(new(c, p.chain, cost), o.width);
                     }
                     if i + 1 < n && s == got[i + 1] {
                         if let Some(d) = self.child(c, got[i]) {
                             let cost = p.cost + channel.swap(t, s, got[i]);
-                            scratch.layers[(i + 2) % 3].add(new(d, p.chain, cost), o.width);
+                            scratch.layers[(i + 2) % 3].push(new(d, p.chain, cost), o.width);
                         }
                     }
                 }
                 if i < n {
                     let cost = p.cost + channel.ins(t, prev, None, got[i]);
-                    scratch.layers[(i + 1) % 3].add(new(p.node, p.chain, cost), o.width);
+                    scratch.layers[(i + 1) % 3].push(new(p.node, p.chain, cost), o.width);
                 }
                 // The word may end here.
                 let ends = self.words_at(p.node);
-                if ends.is_empty() || p.cost > here.best + o.width {
+                if ends.is_empty() || p.cost > limit {
                     continue;
                 }
                 let more =
@@ -352,22 +366,22 @@ impl Trie {
                         let typed = cost + channel.sub(t, space, got[i]);
                         let root = o.prior * self.best[0];
                         let next = &scratch.layers[(i + 1) % 3];
-                        let stay = got[i] != space && missing + root <= here.best + o.width;
+                        let stay = got[i] != space && missing + root <= limit;
                         let go = typed + root <= next.best + o.width;
                         let glued = self.glue.contains(&(w & !LAZY));
                         if stay || go || glued || self.endings.is_some() {
                             let c = scratch.chain(p.chain, w);
                             if glued {
-                                here.add(new(0, c, cost), o.width);
+                                here.add(new(0, c, cost), limit);
                             }
                             if let Some(e) = self.endings {
-                                here.add(new(e, c, cost), o.width);
+                                here.add(new(e, c, cost), limit);
                             }
                             if stay {
-                                here.add(new(0, c, missing), o.width);
+                                here.add(new(0, c, missing), limit);
                             }
                             if go {
-                                scratch.layers[(i + 1) % 3].add(new(0, c, typed), o.width);
+                                scratch.layers[(i + 1) % 3].push(new(0, c, typed), o.width);
                             }
                         }
                     }

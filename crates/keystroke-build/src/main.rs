@@ -15,7 +15,7 @@ use flate2::read::MultiGzDecoder;
 use keystroke_core::channel::Habit;
 use keystroke_core::lm::{pack_backoff, pack_cost, CharLm};
 use keystroke_core::model::{Model, SPECIALS};
-use keystroke_core::{Engine, Geometry, Layout, Options};
+use keystroke_core::{Context, Engine, Geometry, Layout, Options};
 use rustc_hash::FxHashMap;
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
@@ -191,7 +191,7 @@ fn attempt(model: &Path, layout: &str, text: Option<&str>) -> Res<()> {
             c.text, c.typing, c.cost, c.literal_cost
         )?;
         if text.is_some() {
-            for s in engine.suggest(line, "", "", 5, None) {
+            for s in engine.suggest(line, &Context::default(), 5) {
                 writeln!(out, "    {:.3}  {}", s.probability, s.text)?;
             }
         }

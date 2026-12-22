@@ -3,7 +3,7 @@
 
 use keystroke_core::explain::{by_word, Step};
 use keystroke_core::layout::{key_of, level_of, FOREIGN};
-use keystroke_core::{Change, Corrector, Geometry, Layout, Options, Reading, Suggestion};
+use keystroke_core::{Change, Context, Corrector, Geometry, Layout, Options, Reading, Suggestion};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
@@ -165,10 +165,12 @@ impl Keystroke {
                 word,
                 &q.lang,
                 &q.layout,
-                &q.left,
-                &q.right,
+                &Context {
+                    left: &q.left,
+                    right: &q.right,
+                    typing: q.typing.as_deref(),
+                },
                 q.count,
-                q.typing.as_deref(),
             )
             .map_err(bad)?;
         json(&Answer {

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 
-use crate::decode::{Change, Correction, Engine, Options, Suggestion};
+use crate::decode::{Change, Context, Correction, Engine, Options, Suggestion};
 use crate::layout::{err, is_mark, Geometry, Hand, Layout, Result, Stroke};
 use crate::model::Model;
 
@@ -128,14 +128,10 @@ impl Corrector {
         word: &str,
         lang: &str,
         layout: &str,
-        left: &str,
-        right: &str,
+        context: &Context,
         count: usize,
-        typing: Option<&str>,
     ) -> Result<Vec<Suggestion>> {
-        Ok(self
-            .engine(lang, layout)?
-            .suggest(word, left, right, count, typing))
+        Ok(self.engine(lang, layout)?.suggest(word, context, count))
     }
 
     /// Corrects text typed in `lang` on `layout`. `others` are (language,

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use keystroke_core::layout::FOREIGN;
-use keystroke_core::{Corrector, Engine, Geometry, Layout, Model, Options, Reading};
+use keystroke_core::{Context, Corrector, Engine, Geometry, Layout, Model, Options, Reading};
 
 fn data(path: &str) -> String {
     std::fs::read_to_string(format!("{}/../../data/{path}", env!("CARGO_MANIFEST_DIR"))).unwrap()
@@ -49,7 +49,10 @@ const ENGLISH: [(&str, f32); 20] = [
 #[test]
 fn the_example_that_started_it() {
     let e = engine("en", "us", &ENGLISH);
-    assert_eq!(e.suggest("vhatixyrt", "", "", 3, None)[0].text, "character");
+    assert_eq!(
+        e.suggest("vhatixyrt", &Context::default(), 3)[0].text,
+        "character"
+    );
     assert_eq!(e.correct("the main vhatixyrt").text, "the main character");
 }
 
@@ -102,13 +105,13 @@ fn the_layout_decides() {
     // `qnd` is a slip for `and` on AZERTY, where q sits below a.
     let words = [("and", 100.0), ("end", 100.0), ("the", 100.0)];
     assert_eq!(
-        engine("en", "fr", &words).suggest("qnd", "", "", 1, None)[0].text,
+        engine("en", "fr", &words).suggest("qnd", &Context::default(), 1)[0].text,
         "and"
     );
     // On QWERTZ `y` and `z` trade places.
     let words = [("zeit", 100.0), ("weit", 100.0)];
     assert_eq!(
-        engine("de", "de", &words).suggest("teit", "", "", 1, None)[0].text,
+        engine("de", "de", &words).suggest("teit", &Context::default(), 1)[0].text,
         "zeit"
     );
 }
@@ -271,10 +274,38 @@ fn the_chosen_word_tops_its_own_suggestions() {
             let (left, right) = (&text[..x.start], &text[x.end..]);
             // The neighbours as corrected, which is how the page shows them.
             let left = e.correct(left).text;
-            let s = e.suggest(&x.from, &left, right, 5, Some(&c.typing));
+            let s = e.suggest(
+                &x.from,
+                &Context {
+                    left: &left,
+                    right,
+                    typing: Some(&c.typing),
+                },
+                5,
+            );
             assert_eq!(s[0].text, x.to, "{text}: {s:?}");
             let total: f32 = s.iter().map(|s| s.probability).sum();
             assert!(total <= 1.001);
         }
+    }
+}
+
+#[test]
+fn stray_symbols_inside_a_word_are_presses() {
+    let e = engine("en", "us", &ENGLISH);
+    assert_eq!(
+        e.correct("the main fha4[a]cter is there").text,
+        "the main character is there"
+    );
+    assert_eq!(
+        e.correct("the main vharact3r is there").text,
+        "the main character is there"
+    );
+    for text in [
+        "the main[a] is/were there",
+        "the mp3 is there",
+        "(the) \"cat\" is a-cat...",
+    ] {
+        assert_eq!(e.correct(text).text, text);
     }
 }

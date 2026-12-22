@@ -94,6 +94,17 @@ pub struct Correction {
     pub literal_cost: f32,
 }
 
+/// Where a word stands, for [`Engine::suggest`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Context<'a> {
+    pub left: &'a str,
+    pub right: &'a str,
+    /// The way of typing that [`Engine::correct`] settled on. With it, the
+    /// sentence is taken as finished and the word that `correct` chose comes
+    /// first.
+    pub typing: Option<&'a str>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Suggestion {
     pub text: String,
@@ -217,7 +228,10 @@ impl Engine {
             if t == text::NUMBER {
                 ids.push(NUM);
                 let letters = chunk.core.chars().filter(|&c| text::is_letter(c)).count();
-                cost += o.mixed * letters as f32;
+                // `mp3` is a name, `r9fblejs` hardly.
+                let kind: Vec<bool> = chunk.core.chars().map(text::is_letter).collect();
+                let switches = kind.windows(2).filter(|w| w[0] != w[1]).count();
+                cost += o.mixed * (letters + switches) as f32;
             } else if chunk.kind == Kind::Skip {
                 ids.push(UNK);
             } else if let Some(w) = self.model.id(t) {
@@ -459,9 +473,49 @@ impl Engine {
                     }
                 }
             }
+            self.stretch(input, chunks, i, &mut arcs);
             out.push(arcs);
         }
         out
+    }
+
+    /// Reads all that stands between two spaces as one run of presses, if chunk
+    /// `i` is the first of several there: `fom[;exitu` for `complexity`.
+    fn stretch(&self, input: &str, chunks: &[Chunk], i: usize, arcs: &mut Vec<Arc_>) {
+        let c = &chunks[i];
+        let from = input[..c.start]
+            .rfind(char::is_whitespace)
+            .map_or(0, |k| k + 1);
+        if i > 0 && chunks[i - 1].end > from {
+            return;
+        }
+        let upto = input[c.end..]
+            .find(char::is_whitespace)
+            .map_or(input.len(), |k| c.end + k);
+        let j = i + chunks[i..].iter().take_while(|d| d.start < upto).count();
+        let last = chunks[j - 1].end;
+        // Marks that a sentence may well have at the edge of a word.
+        let plain = |c: char| {
+            matches!(
+                c,
+                '.' | ',' | '?' | '!' | ':' | '(' | ')' | '"' | '\'' | '…'
+            ) || matches!(c, '‘' | '’' | '“' | '”' | '«' | '»' | '„' | '*' | '_')
+        };
+        let start = c.start - input[from..c.start].trim_start_matches(plain).len();
+        let end = last + input[last..upto].trim_end_matches(plain).len();
+        let one_gap = chunks[i..j].windows(2).map(|w| w[1].start - w[0].end);
+        let covered = j - i <= 2 && one_gap.max().unwrap_or(0) <= 1;
+        let edges = c.start - start + end - last;
+        let odd = chunks[i..j].iter().any(|c| {
+            c.kind == Kind::Mixed
+                || c.kind == Kind::Word && (c.core.chars().count() < 2 || !self.is_known(c))
+        });
+        let words = chunks[i..j].iter().all(|c| c.kind != Kind::Skip);
+        if !words || !odd || covered && edges < 2 || end - start > 48 {
+            return;
+        }
+        let hard = self.channel.regimes.len() - 1;
+        self.candidates(input, chunks, (i, j), (start, end), hard, arcs);
     }
 
     /// The best path under one way of typing: its cost and its arcs.
@@ -624,18 +678,13 @@ impl Engine {
         }
     }
 
-    /// The likeliest meanings of `word`, which stands between `left` and
-    /// `right`. With `typing`, the name of the way of typing that
-    /// [`Engine::correct`] settled on, the sentence is taken as finished and
-    /// the word that `correct` chose comes first.
-    pub fn suggest(
-        &self,
-        word: &str,
-        left: &str,
-        right: &str,
-        count: usize,
-        typing: Option<&str>,
-    ) -> Vec<Suggestion> {
+    /// The likeliest meanings of `word` where it stands.
+    pub fn suggest(&self, word: &str, context: &Context, count: usize) -> Vec<Suggestion> {
+        let Context {
+            left,
+            right,
+            typing,
+        } = *context;
         let lm = &self.model.lm;
         let o = &self.options;
         let space = |a: &str, b: &str| {

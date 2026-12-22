@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use keystroke_core::explain::by_word;
 use keystroke_core::text::{Rules, NUMBER, UNKNOWN};
-use keystroke_core::{Change, Corrector, Model, Options, Outcome, Reading};
+use keystroke_core::{Change, Context, Corrector, Model, Options, Outcome, Reading};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -167,9 +167,14 @@ impl Engine {
         typing: Option<&str>,
     ) -> PyResult<Vec<(String, f32)>> {
         py.detach(|| {
+            let context = Context {
+                left,
+                right,
+                typing,
+            };
             let found = self
                 .corrector
-                .suggest(word, &self.lang, &self.layout, left, right, count, typing)
+                .suggest(word, &self.lang, &self.layout, &context, count)
                 .map_err(bad)?;
             Ok(found.into_iter().map(|s| (s.text, s.probability)).collect())
         })

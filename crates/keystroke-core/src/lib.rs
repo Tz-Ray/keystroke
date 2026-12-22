@@ -13,6 +13,6 @@ pub mod trie;
 
 pub use channel::{Channel, Params, Regime};
 pub use corrector::{Corrector, Outcome, Reading};
-pub use decode::{Change, Correction, Engine, Options, Suggestion};
+pub use decode::{Change, Context, Correction, Engine, Options, Suggestion};
 pub use layout::{Error, Geometry, Layout, Result};
 pub use model::Model;

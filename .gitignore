@@ -1,0 +1,14 @@
+/target/
+/build/
+/bench/data/
+/bench/cache/
+/dist/
+.venv/
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+.DS_Store

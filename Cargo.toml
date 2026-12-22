@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/keystroke-core", "crates/keystroke-build"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/Tz-Ray/keystroke"
+rust-version = "1.75"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+opt-level = 1

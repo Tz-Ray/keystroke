@@ -1,0 +1,15 @@
+[package]
+name = "keystroke-build"
+description = "Packs a vocabulary and an ARPA language model into a Keystroke model file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+keystroke-core = { path = "../keystroke-core" }
+flate2 = "1"
+rustc-hash = "2"
+serde_json = "1"

@@ -1,0 +1,162 @@
+use std::sync::Arc;
+
+use keystroke_core::layout::FOREIGN;
+use keystroke_core::{Engine, Geometry, Layout, Model, Options};
+
+fn data(path: &str) -> String {
+    std::fs::read_to_string(format!("{}/../../data/{path}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+fn layout(id: &str) -> (Geometry, Layout) {
+    let g = Geometry::from_json(&data("geometry.json")).unwrap();
+    let l = Layout::from_json(&data(&format!("layouts/{id}.json")), &g).unwrap();
+    (g, l)
+}
+
+fn engine(lang: &str, id: &str, words: &[(&str, f32)]) -> Engine {
+    let (g, l) = layout(id);
+    Engine::new(
+        Arc::new(Model::from_counts(lang, words)),
+        &g,
+        l,
+        Options::default(),
+    )
+}
+
+const ENGLISH: [(&str, f32); 20] = [
+    ("the", 5000.0),
+    ("a", 2000.0),
+    ("i", 2000.0),
+    ("is", 1500.0),
+    ("this", 900.0),
+    ("main", 90.0),
+    ("character", 60.0),
+    ("characters", 40.0),
+    ("charter", 20.0),
+    ("chapter", 50.0),
+    ("cat", 60.0),
+    ("hello", 80.0),
+    ("world", 90.0),
+    ("don't", 300.0),
+    ("people", 200.0),
+    ("because", 250.0),
+    ("were", 400.0),
+    ("where", 300.0),
+    ("there", 500.0),
+    ("three", 100.0),
+];
+
+#[test]
+fn the_example_that_started_it() {
+    let e = engine("en", "us", &ENGLISH);
+    assert_eq!(e.suggest("vhatixyrt", "", "", 3)[0].text, "character");
+    assert_eq!(e.correct("the main vhatixyrt").text, "the main character");
+}
+
+#[test]
+fn everyday_slips() {
+    let e = engine("en", "us", &ENGLISH);
+    for (typed, meant) in [
+        ("teh cat", "the cat"),
+        ("thecat", "the cat"),
+        ("th ecat", "the cat"),
+        ("hel lo world", "hello world"),
+        ("peop;e", "people"),
+        ("becuase", "because"),
+        ("Hrllo Worls", "Hello World"),
+        ("HRLLO", "HELLO"),
+        ("dont", "don't"),
+    ] {
+        assert_eq!(e.correct(typed).text, meant, "{typed}");
+    }
+}
+
+#[test]
+fn leaves_good_text_alone() {
+    let e = engine("en", "us", &ENGLISH);
+    for text in [
+        "the cat is there.",
+        "",
+        "   ",
+        "42 < 43!",
+        "the https://example.org/teh cat",
+        "a@b.cd",
+    ] {
+        let c = e.correct(text);
+        assert_eq!(c.text, text);
+        assert!(c.changes.is_empty());
+    }
+}
+
+#[test]
+fn changes_point_into_the_text() {
+    let e = engine("en", "us", &ENGLISH);
+    let text = "«teh» cat, hrllo";
+    for c in e.correct(text).changes {
+        assert_eq!(&text[c.start..c.end], c.from);
+    }
+}
+
+#[test]
+fn the_layout_decides() {
+    // `qnd` is a slip for `and` on AZERTY, where q sits below a.
+    let words = [("and", 100.0), ("end", 100.0), ("the", 100.0)];
+    assert_eq!(
+        engine("en", "fr", &words).suggest("qnd", "", "", 1)[0].text,
+        "and"
+    );
+    // On QWERTZ `y` and `z` trade places.
+    let words = [("zeit", 100.0), ("weit", 100.0)];
+    assert_eq!(
+        engine("de", "de", &words).suggest("teit", "", "", 1)[0].text,
+        "zeit"
+    );
+}
+
+#[test]
+fn keys_and_text() {
+    let (_, us) = layout("us");
+    let (_, ru) = layout("ru");
+    let (_, kr) = layout("kr");
+    let (_, de) = layout("de");
+    let (_, vn) = layout("vn");
+    assert_eq!(ru.render(&us.strokes("ghbdtn")), "привет");
+    assert_eq!(us.render(&ru.strokes("привет")), "ghbdtn");
+    assert_eq!(kr.render(&us.strokes("dkssudgktpdy")), "안녕하세요");
+    assert_eq!(us.render(&kr.strokes("안녕하세요")), "dkssudgktpdy");
+    assert_eq!(us.render(&vn.strokes("việt")), "vieetj");
+    assert_eq!(us.strokes("café"), us.strokes("cafe"));
+    assert_eq!(de.render(&de.strokes("é")), "é");
+    assert!(us.strokes("привет").iter().all(|&s| s == FOREIGN));
+}
+
+#[test]
+fn accents_come_back() {
+    let words = [
+        ("mañana", 50.0),
+        ("está", 90.0),
+        ("esta", 100.0),
+        ("casa", 90.0),
+    ];
+    let e = engine("es", "es", &words);
+    assert_eq!(e.correct("manana").text, "mañana");
+}
+
+#[test]
+fn model_file_round_trip() {
+    let m = Model::from_counts("en", &ENGLISH);
+    let bytes = m.to_bytes();
+    let back = Model::from_bytes(&bytes).unwrap();
+    assert_eq!(back.words, m.words);
+    assert_eq!(back.lm.uni, m.lm.uni);
+    assert_eq!(back.chars.grams, m.chars.grams);
+    // A damaged file is an error, never a crash.
+    for cut in 0..bytes.len() {
+        assert!(Model::from_bytes(&bytes[..cut]).is_err());
+    }
+    for i in 0..bytes.len() {
+        let mut b = bytes.clone();
+        b[i] ^= 0xFF;
+        let _ = Model::from_bytes(&b);
+    }
+}

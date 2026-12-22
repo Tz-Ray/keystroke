@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use flate2::read::MultiGzDecoder;
+use keystroke_core::channel::Habit;
 use keystroke_core::lm::{pack_backoff, pack_cost, CharLm};
 use keystroke_core::model::{Model, SPECIALS};
 use keystroke_core::{Engine, Geometry, Layout, Options};
@@ -135,6 +136,18 @@ fn pack(lang: &str, dir: &Path, out: &Path) -> Res<()> {
             .filter(|(_, &t)| t)
             .map(|((w, &c), _)| (w.as_str(), (c + 1.0).ln().max(1.0))),
     );
+    if let Ok(text) = std::fs::read_to_string(dir.join("habits.tsv")) {
+        for line in text.lines() {
+            if let [want, got, cost] = line.split('\t').collect::<Vec<_>>()[..] {
+                let cost = cost.parse()?;
+                m.habits.push(Habit {
+                    want: want.into(),
+                    got: got.into(),
+                    cost,
+                });
+            }
+        }
+    }
     let bytes = m.to_bytes();
     std::fs::write(out, &bytes)?;
     println!(

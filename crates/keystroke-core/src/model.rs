@@ -5,8 +5,9 @@
 
 use rustc_hash::FxHashMap;
 
+use crate::channel::Habit;
 use crate::layout::{err, Result};
-use crate::lm::{pack_backoff, pack_cost, CharLm, Lm, WordId};
+use crate::lm::{pack_backoff, pack_cost, CharLm, Lm, WordId, STEP};
 
 const MAGIC: &[u8; 8] = b"KSMODEL1";
 
@@ -29,6 +30,8 @@ pub struct Model {
     pub trusted: Vec<bool>,
     pub lm: Lm,
     pub chars: CharLm,
+    /// How people misspell this language.
+    pub habits: Vec<Habit>,
     pub ids: FxHashMap<String, WordId>,
 }
 
@@ -251,6 +254,12 @@ impl Model {
             out.extend_from_slice(&[c, b]);
             last = k;
         }
+        put(&mut out, self.habits.len() as u64);
+        for h in &self.habits {
+            put_str(&mut out, &h.want);
+            put_str(&mut out, &h.got);
+            out.push(pack_cost(h.cost));
+        }
         out
     }
 
@@ -305,6 +314,14 @@ impl Model {
             key += r.int()?;
             let v = r.bytes(2)?;
             m.chars.grams.insert(key as u32, (v[0], v[1]));
+        }
+        for _ in 0..r.count()? {
+            let (want, got) = (r.string()?, r.string()?);
+            m.habits.push(Habit {
+                want,
+                got,
+                cost: f32::from(r.bytes(1)?[0]) * STEP,
+            });
         }
         m.index();
         Ok(m)

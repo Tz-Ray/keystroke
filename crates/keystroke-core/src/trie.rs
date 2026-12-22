@@ -2,7 +2,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::channel::Channel;
+use crate::channel::{Channel, Rewrite, MAX_GOT};
 use crate::layout::{Stroke, FOREIGN};
 use crate::lm::WordId;
 
@@ -235,10 +235,13 @@ impl Layer {
     }
 }
 
+/// Layers in use at once: the current press and as far as one step reaches.
+const RING: usize = MAX_GOT + 1;
+
 /// Reusable buffers for [`Trie::search`].
 #[derive(Default)]
 pub struct Scratch {
-    layers: [Layer; 3],
+    layers: [Layer; RING],
     chains: Vec<Chain>,
     chain_at: FxHashMap<(u32, WordId), u32>,
     found: FxHashMap<u32, f32>,
@@ -305,11 +308,12 @@ impl Trie {
         });
         scratch.layers[0].push(new(0, 0, 0.0), o.width);
         for i in 0..=n {
-            let mut here = std::mem::take(&mut scratch.layers[i % 3]);
+            let mut here = std::mem::take(&mut scratch.layers[i % RING]);
             // Nothing worse than the last partial word kept may join this layer.
             let mut limit = here.best + o.width;
             if here.items.len() > o.beam {
-                here.items.select_nth_unstable_by(o.beam, |a, b| a.rank.total_cmp(&b.rank));
+                here.items
+                    .select_nth_unstable_by(o.beam, |a, b| a.rank.total_cmp(&b.rank));
                 limit = limit.min(here.items[o.beam].rank);
                 here.items.truncate(o.beam);
                 here.at.clear();
@@ -317,6 +321,7 @@ impl Trie {
                     here.at.insert(p.key(), k as u32);
                 }
             }
+            let habits: Vec<&Rewrite> = channel.rewrites(got, i).collect();
             // Skipped keys stay at the same press, so the list grows as we go.
             let mut k = 0;
             while k < here.items.len() {
@@ -335,18 +340,35 @@ impl Trie {
                     here.add(new(c, p.chain, p.cost + channel.del(t, prev, s)), limit);
                     if i < n {
                         let cost = p.cost + channel.sub(t, s, got[i]);
-                        scratch.layers[(i + 1) % 3].push(new(c, p.chain, cost), o.width);
+                        scratch.layers[(i + 1) % RING].push(new(c, p.chain, cost), o.width);
                     }
                     if i + 1 < n && s == got[i + 1] {
                         if let Some(d) = self.child(c, got[i]) {
                             let cost = p.cost + channel.swap(t, s, got[i]);
-                            scratch.layers[(i + 2) % 3].push(new(d, p.chain, cost), o.width);
+                            scratch.layers[(i + 2) % RING].push(new(d, p.chain, cost), o.width);
                         }
                     }
                 }
                 if i < n {
                     let cost = p.cost + channel.ins(t, prev, None, got[i]);
-                    scratch.layers[(i + 1) % 3].push(new(p.node, p.chain, cost), o.width);
+                    scratch.layers[(i + 1) % RING].push(new(p.node, p.chain, cost), o.width);
+                }
+                for h in &habits {
+                    let next = &mut scratch.layers[(i + h.got.len()) % RING];
+                    // The rank can only get worse further down the trie.
+                    if p.rank + h.cost > next.best + o.width {
+                        break;
+                    }
+                    if h.at_start && inside {
+                        continue;
+                    }
+                    let path = h
+                        .want
+                        .iter()
+                        .try_fold(p.node, |node, &s| self.child(node, s));
+                    if let Some(c) = path {
+                        next.push(new(c, p.chain, p.cost + h.cost), o.width);
+                    }
                 }
                 // The word may end here.
                 let ends = self.words_at(p.node);
@@ -365,7 +387,7 @@ impl Trie {
                         let missing = cost + channel.del(t, None, space);
                         let typed = cost + channel.sub(t, space, got[i]);
                         let root = o.prior * self.best[0];
-                        let next = &scratch.layers[(i + 1) % 3];
+                        let next = &scratch.layers[(i + 1) % RING];
                         let stay = got[i] != space && missing + root <= limit;
                         let go = typed + root <= next.best + o.width;
                         let glued = self.glue.contains(&(w & !LAZY));
@@ -381,14 +403,14 @@ impl Trie {
                                 here.add(new(0, c, missing), limit);
                             }
                             if go {
-                                scratch.layers[(i + 1) % 3].push(new(0, c, typed), o.width);
+                                scratch.layers[(i + 1) % RING].push(new(0, c, typed), o.width);
                             }
                         }
                     }
                 }
             }
             here.reset();
-            scratch.layers[i % 3] = here;
+            scratch.layers[i % RING] = here;
         }
         let mut out: Vec<(u32, f32)> = scratch.found.iter().map(|(&c, &x)| (c, x)).collect();
         out.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));

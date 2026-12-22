@@ -2,6 +2,7 @@
 //!
 //! Every cost is a negative natural log probability, so smaller is likelier.
 
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::layout::{key_of, level_of, Geometry, Hand, Layout, Stroke, FOREIGN, MAX_KEYS};
@@ -46,7 +47,38 @@ pub struct Params {
     pub level: f32,
     /// Chance of leaving out an apostrophe, which many people do on purpose.
     pub apostrophe: f32,
+    /// Cost of any misspelling habit, on top of its own, and the weight of its own.
+    pub habit: f32,
+    pub habit_weight: f32,
 }
+
+/// A way of misspelling learned from real mistakes: `want` written as `got`.
+/// `^` and `$` stand for the start and the end of the word.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Habit {
+    pub want: String,
+    pub got: String,
+    pub cost: f32,
+}
+
+/// A habit as key presses.
+#[derive(Clone, Debug)]
+pub struct Rewrite {
+    pub want: Vec<Stroke>,
+    pub got: Vec<Stroke>,
+    pub cost: f32,
+    pub at_start: bool,
+    pub at_end: bool,
+}
+
+/// Presses with the habits that may have produced each part of them.
+pub struct Typed<'a> {
+    pub got: &'a [Stroke],
+    habits: Vec<Vec<&'a Rewrite>>,
+}
+
+/// Longest `got` of a habit.
+pub const MAX_GOT: usize = 3;
 
 impl Default for Params {
     fn default() -> Self {
@@ -78,6 +110,8 @@ impl Default for Params {
             cross_hand_swap: 2.0,
             level: 2.0,
             apostrophe: 0.12,
+            habit: 3.0,
+            habit_weight: 1.0,
         }
     }
 }
@@ -92,6 +126,8 @@ pub struct Channel {
     pub params: Params,
     pub regimes: Vec<Tables>,
     hand: Vec<Hand>,
+    /// Habits by their first press, cheapest first.
+    rewrites: FxHashMap<Stroke, Vec<Rewrite>>,
     /// The press that types a space.
     pub space: Stroke,
 }
@@ -108,18 +144,57 @@ pub struct Tables {
 }
 
 impl Channel {
-    pub fn new(params: Params, geometry: &Geometry, layout: &Layout) -> Self {
+    pub fn new(params: Params, geometry: &Geometry, layout: &Layout, habits: &[Habit]) -> Self {
         let regimes = params
             .regimes
             .iter()
             .map(|r| tables(&params, r, geometry, layout))
             .collect();
+        let mut rewrites: FxHashMap<Stroke, Vec<Rewrite>> = FxHashMap::default();
+        for h in habits {
+            let bare = |s: &str| layout.strokes(s.trim_start_matches('^').trim_end_matches('$'));
+            let r = Rewrite {
+                want: bare(&h.want),
+                got: bare(&h.got),
+                cost: params.habit + params.habit_weight * h.cost,
+                at_start: h.want.starts_with('^'),
+                at_end: h.want.ends_with('$'),
+            };
+            let typeable = !r.want.contains(&FOREIGN) && !r.got.contains(&FOREIGN);
+            if typeable
+                && !r.want.is_empty()
+                && r.want != r.got
+                && (1..=MAX_GOT).contains(&r.got.len())
+            {
+                rewrites.entry(r.got[0]).or_default().push(r);
+            }
+        }
+        for list in rewrites.values_mut() {
+            list.sort_by(|a, b| a.cost.total_cmp(&b.cost));
+        }
+        let space = geometry.space.unwrap_or(FOREIGN);
         Channel {
             params,
             regimes,
             hand: geometry.hand.clone(),
-            space: geometry.space.unwrap_or(FOREIGN),
+            rewrites,
+            space,
         }
+    }
+
+    /// The habits that could have produced the presses at `j`, cheapest first.
+    pub fn rewrites<'a>(
+        &'a self,
+        got: &'a [Stroke],
+        j: usize,
+    ) -> impl Iterator<Item = &'a Rewrite> {
+        let list = got.get(j).and_then(|s| self.rewrites.get(s));
+        list.into_iter().flatten().filter(move |r| {
+            let end = j + r.got.len();
+            got[j..].starts_with(&r.got)
+                && (!r.at_start || j == 0 || got[j - 1] == self.space)
+                && (!r.at_end || end == got.len() || got[end] == self.space)
+        })
     }
 
     #[inline]
@@ -172,14 +247,24 @@ impl Channel {
         2.0 * t.hit + if cross { t.swap_cross } else { t.swap }
     }
 
+    pub fn typed<'a>(&'a self, got: &'a [Stroke]) -> Typed<'a> {
+        let habits = (0..got.len())
+            .map(|j| self.rewrites(got, j).collect())
+            .collect();
+        Typed { got, habits }
+    }
+
     /// Cost of typing `got` when `want` was meant, under regime `r`: the
     /// cheapest way to explain every press.
-    pub fn cost(&self, r: usize, want: &[Stroke], got: &[Stroke]) -> f32 {
+    pub fn cost(&self, r: usize, want: &[Stroke], typed: &Typed) -> f32 {
+        let got = typed.got;
         let t = &self.regimes[r];
         let (n, m) = (want.len(), got.len());
         let w = m + 1;
         let mut d = vec![BIG; (n + 1) * w];
         d[0] = 0.0;
+        let edge =
+            |i: usize| i == 0 || i >= n || want[i - 1] == self.space || want[i] == self.space;
         for i in 0..=n {
             for j in 0..=m {
                 let mut c = d[i * w + j];
@@ -199,6 +284,19 @@ impl Channel {
                     c = c.min(d[(i - 2) * w + j - 2] + self.swap(t, want[i - 2], want[i - 1]));
                 }
                 d[i * w + j] = c;
+                let Some(&next) = want.get(i) else { continue };
+                for h in typed.habits.get(j).into_iter().flatten() {
+                    if h.want[0] != next || !want[i..].starts_with(&h.want) {
+                        continue;
+                    }
+                    let to = (i + h.want.len()) * w + j + h.got.len();
+                    if c + h.cost < d[to]
+                        && (!h.at_start || edge(i))
+                        && (!h.at_end || edge(i + h.want.len()))
+                    {
+                        d[to] = c + h.cost;
+                    }
+                }
             }
         }
         d[n * w + m]

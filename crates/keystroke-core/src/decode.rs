@@ -126,7 +126,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(model: Arc<Model>, geometry: &Geometry, layout: Layout, options: Options) -> Self {
-        let channel = Channel::new(options.params.clone(), geometry, &layout);
+        let channel = Channel::new(options.params.clone(), geometry, &layout, &model.habits);
         let rules = Rules::new(&model.lang);
         let mut entries: Vec<(Vec<Stroke>, WordId)> = Vec::with_capacity(model.words.len());
         let mut glue = FxHashSet::default();
@@ -167,7 +167,12 @@ impl Engine {
         Engine {
             model: self.model.clone(),
             layout: self.layout.clone(),
-            channel: Channel::new(options.params.clone(), geometry, &self.layout),
+            channel: Channel::new(
+                options.params.clone(),
+                geometry,
+                &self.layout,
+                &self.model.habits,
+            ),
             options,
             rules: self.rules.clone(),
             trie: self.trie.clone(),
@@ -277,6 +282,7 @@ impl Engine {
         if got.is_empty() || got.len() > 48 {
             return;
         }
+        let presses = self.channel.typed(&got);
         let search = SearchOptions {
             beam: o.beam,
             width: o.width,
@@ -339,7 +345,7 @@ impl Engine {
             }
             fixed += o.caution + if known { o.caution_known } else { 0.0 };
             let typing = (0..self.channel.regimes.len())
-                .map(|r| self.channel.cost(r, &want, &got))
+                .map(|r| self.channel.cost(r, &want, &presses))
                 .collect();
             let words = f.words.iter().map(|w| w & !LAZY).collect();
             out.push(Arc_ {

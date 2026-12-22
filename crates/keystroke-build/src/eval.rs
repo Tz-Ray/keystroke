@@ -146,12 +146,9 @@ impl Bench {
                     loop {
                         let k = next.fetch_add(1, Ordering::Relaxed);
                         let Some(&(s, item)) = all.get(k) else { break };
-                        let own = [(self.lang.clone(), item.layout.clone())];
-                        let (on, others) = match &item.active {
-                            Some(active) => (active, &own[..]),
-                            None => (&item.layout, &[][..]),
-                        };
-                        let out = corrector.correct(&item.text, &self.lang, on, others);
+                        let also = item.active.iter().map(|a| (self.lang.clone(), a.clone()));
+                        let also: Vec<_> = also.collect();
+                        let out = corrector.correct(&item.text, &self.lang, &item.layout, &also);
                         let out = out.expect("the model and the layouts are loaded").text;
                         let before = distance(&words(&item.text), &item.target);
                         let after = distance(&words(&out), &item.target);

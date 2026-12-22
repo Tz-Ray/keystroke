@@ -204,6 +204,13 @@ fn wrong_layout() {
         c.correct("руддщ цщкдв", "ru", "ru", &en).unwrap().text,
         "hello world"
     );
+    // The same for somebody who mostly writes English.
+    let o = c.correct("руддщ цщкдв", "en", "us", &ru).unwrap();
+    assert_eq!((o.text.as_str(), o.lang.as_str()), ("hello world", "en"));
+    assert_eq!(
+        c.correct("привет мир", "en", "us", &ru).unwrap().text,
+        "привет мир"
+    );
 }
 
 #[test]

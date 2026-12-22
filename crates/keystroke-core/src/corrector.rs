@@ -185,8 +185,8 @@ impl Corrector {
     }
 
     /// Corrects text typed in `lang` on `layout`. `others` are (language,
-    /// layout) pairs the typist also uses: the text may have been meant for
-    /// one of them, with the wrong layout switched on.
+    /// layout) pairs the typist also uses: the text may be in one of those
+    /// languages, or have been typed with the wrong one of the layouts on.
     pub fn correct(
         &self,
         text: &str,
@@ -251,37 +251,48 @@ impl Corrector {
                 }
             }
         }
-        for (other_lang, other_layout) in others {
-            let Some(target) = self.layouts.get(other_layout) else {
-                return err(format!("no layout {other_layout:?} loaded"));
-            };
-            if other_layout == layout && other_lang == lang {
-                continue;
+        let own = (lang.to_owned(), layout.to_owned());
+        let mut ways: Vec<&(String, String)> = vec![&own];
+        for way in others {
+            if !self.layouts.contains_key(&way.1) {
+                return err(format!("no layout {:?} loaded", way.1));
             }
+            if !ways.contains(&way) {
+                ways.push(way);
+            }
+        }
+        // The text may simply be in another of the languages. How little sense
+        // it makes in the best of them:
+        let mut share = if engine.can_type(text) { share } else { 1.0 };
+        for (other_lang, other_layout) in &ways[1..] {
             let other = self.engine(other_lang, other_layout)?;
-            if other_layout != layout && share >= MISFIT {
-                if let Some(t) = reread(text, &engine.layout, target) {
-                    let reading = Reading::WrongLayout {
-                        active: layout.into(),
-                    };
-                    consider(
-                        other.correct(&t),
-                        WRONG_LAYOUT,
-                        reading,
-                        other_lang,
-                        other_layout,
-                    );
-                }
-            }
-            // The text may simply be in the other language already.
             if other.can_type(text) {
-                consider(
-                    other.correct(text),
-                    1.0,
-                    Reading::Direct,
-                    other_lang,
-                    other_layout,
-                );
+                share = share.min(other.unknown_share(text));
+                let direct = other.correct(text);
+                consider(direct, 1.0, Reading::Direct, other_lang, other_layout);
+            }
+        }
+        // Or meant for one layout and typed with another switched on.
+        if share >= MISFIT {
+            let mut switched_on: Vec<&str> = vec![];
+            for (_, active) in &ways {
+                if switched_on.contains(&active.as_str()) {
+                    continue;
+                }
+                switched_on.push(active);
+                for (meant_lang, meant) in &ways {
+                    if meant == active {
+                        continue;
+                    }
+                    let Some(t) = reread(text, &self.layouts[active], &self.layouts[meant]) else {
+                        continue;
+                    };
+                    let reading = Reading::WrongLayout {
+                        active: active.clone(),
+                    };
+                    let c = self.engine(meant_lang, meant)?.correct(&t);
+                    consider(c, WRONG_LAYOUT, reading, meant_lang, meant);
+                }
             }
         }
         if best.reading == Reading::Direct && best.text == text {

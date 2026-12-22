@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use keystroke_core::layout::FOREIGN;
-use keystroke_core::{Engine, Geometry, Layout, Model, Options};
+use keystroke_core::{Corrector, Engine, Geometry, Layout, Model, Options, Reading};
 
 fn data(path: &str) -> String {
     std::fs::read_to_string(format!("{}/../../data/{path}", env!("CARGO_MANIFEST_DIR"))).unwrap()
@@ -159,4 +159,67 @@ fn model_file_round_trip() {
         b[i] ^= 0xFF;
         let _ = Model::from_bytes(&b);
     }
+}
+
+fn corrector() -> Corrector {
+    let mut c = Corrector::new(&data("geometry.json"), Options::default()).unwrap();
+    for id in ["us", "ru"] {
+        c.add_layout(&data(&format!("layouts/{id}.json"))).unwrap();
+    }
+    c.add(Model::from_counts("en", &ENGLISH)).unwrap();
+    let russian = [
+        ("привет", 100.0),
+        ("мир", 100.0),
+        ("как", 200.0),
+        ("дела", 90.0),
+    ];
+    c.add(Model::from_counts("ru", &russian)).unwrap();
+    c
+}
+
+#[test]
+fn wrong_layout() {
+    let c = corrector();
+    let ru = [("ru".to_string(), "ru".to_string())];
+    let o = c.correct("ghbdtn vbh", "en", "us", &ru).unwrap();
+    assert_eq!((o.text.as_str(), o.lang.as_str()), ("привет мир", "ru"));
+    // Still readable with a slip on top.
+    assert_eq!(
+        c.correct("ghbdtn rfr ltkf", "en", "us", &ru).unwrap().text,
+        "привет как дела"
+    );
+    assert_eq!(
+        c.correct("ghbltn vbh", "en", "us", &ru).unwrap().text,
+        "привет мир"
+    );
+    assert_eq!(
+        c.correct("hello world", "en", "us", &ru).unwrap().text,
+        "hello world"
+    );
+    let en = [("en".to_string(), "us".to_string())];
+    assert_eq!(
+        c.correct("руддщ цщкдв", "ru", "ru", &en).unwrap().text,
+        "hello world"
+    );
+}
+
+#[test]
+fn shifted_hands() {
+    let c = corrector();
+    // Both hands one key to the right of home.
+    let o = c.correct("yjod od s vjstsvyrt", "en", "us", &[]).unwrap();
+    assert_eq!(o.text, "this is a character");
+    assert_eq!(
+        o.reading,
+        Reading::ShiftedHands {
+            hand: "both",
+            columns: 1
+        }
+    );
+}
+
+#[test]
+fn unknown_language_is_an_error() {
+    assert!(corrector().correct("x", "xx", "us", &[]).is_err());
+    assert!(corrector().correct("x", "en", "nope", &[]).is_err());
 }

@@ -503,6 +503,15 @@ impl Engine {
         out
     }
 
+    /// How many words of the text the vocabulary does not have.
+    pub fn unknown_words(&self, input: &str) -> usize {
+        let chunks = text::chunks(input, &self.model.lang);
+        let words = chunks.iter().filter(|c| c.kind == Kind::Word);
+        words
+            .filter(|c| text::words(&c.core).any(|w| self.model.id(w).is_none()))
+            .count()
+    }
+
     /// Whether every character of the text can be typed on this layout.
     pub fn can_type(&self, input: &str) -> bool {
         text::chunks(input, &self.model.lang)

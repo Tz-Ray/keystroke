@@ -33,6 +33,10 @@ pub struct Options {
     pub untrusted: f32,
     /// Cost per character of an unknown word, on top of the character model.
     pub unknown: f32,
+    /// Cost of `'s` on a word that is rarely seen with it.
+    pub possessive: f32,
+    /// What every repetition of an unknown word takes off its cost.
+    pub repeated: f32,
     /// Cost per letter of a word with digits in it.
     pub mixed: f32,
     /// Weight of the cost of odd punctuation.
@@ -57,12 +61,14 @@ impl Default for Options {
             lazy: 1.5,
             untrusted: 1.0,
             unknown: 0.0,
+            possessive: 4.0,
+            repeated: 5.0,
             mixed: 3.0,
             punctuation: 1.0,
-            beam: 250,
-            width: 14.0,
+            beam: 80,
+            width: 10.0,
             prior: 0.6,
-            keep: 40,
+            keep: 20,
             paths: 10,
         }
     }
@@ -231,10 +237,14 @@ impl Engine {
     }
 
     fn is_known(&self, chunk: &Chunk) -> bool {
-        chunk
-            .tokens
-            .iter()
-            .all(|t| self.model.id(t).is_some() || text::split_stem(t, &self.model).is_some())
+        chunk.tokens.iter().all(|t| {
+            self.model.id(t).is_some()
+                || text::split_stem(t, &self.model).is_some()
+                || self
+                    .rules
+                    .owner(t)
+                    .is_some_and(|w| self.model.id(w).is_some())
+        })
     }
 
     fn literal(&self, chunk: &Chunk, to: usize) -> Arc_ {
@@ -315,6 +325,8 @@ impl Engine {
         let known = chunks[i..j].iter().all(|c| self.is_known(c));
         let shy = |c: &Chunk| match c.shape {
             Shape::Plain => 0.0,
+            Shape::First if known => 0.0,
+            Shape::First => 0.5 * o.caution_name,
             Shape::Name => o.caution_name,
             Shape::Coined => o.caution_coined,
         };
@@ -379,6 +391,12 @@ impl Engine {
         let odd = |c: char| matches!(c, ';' | '[' | ']' | '\\' | '/' | '=' | '\'' | '`' | '-');
         for (i, c) in chunks.iter().enumerate() {
             let mut arcs = vec![self.literal(c, i + 1)];
+            // Nobody makes the same slip every time: a repeated word is meant.
+            if c.kind == Kind::Word && !self.is_known(c) {
+                let same = chunks.iter().filter(|d| d.core == c.core).count();
+                let most = self.options.lm_weight * self.model.chars.cost(&c.core);
+                arcs[0].fixed -= (self.options.repeated * (same - 1) as f32).min(most);
+            }
             if matches!(c.kind, Kind::Word | Kind::Mixed) {
                 let one = (i, i + 1);
                 self.candidates(input, chunks, one, (c.start, c.end), middle, &mut arcs);

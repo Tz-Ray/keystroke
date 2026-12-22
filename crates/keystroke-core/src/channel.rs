@@ -93,13 +93,16 @@ impl Default for Params {
             sigma_x: sx,
             sigma_y: sy,
         };
+        // On real keyboards six in ten wrong presses hit the key right beside
+        // the intended one, and few land on another row; only the wildest
+        // typing scatters both ways.
         Params {
             regimes: vec![
                 r(
-                    "careful", 0.2, 0.006, 0.004, 0.006, 0.003, 0.004, 0.55, 0.45,
+                    "careful", 0.2, 0.006, 0.004, 0.006, 0.003, 0.004, 0.72, 0.36,
                 ),
-                r("hasty", 2.0, 0.03, 0.015, 0.02, 0.012, 0.015, 0.6, 0.5),
-                r("sloppy", 4.0, 0.14, 0.03, 0.03, 0.02, 0.03, 0.7, 0.6),
+                r("hasty", 2.0, 0.03, 0.015, 0.02, 0.012, 0.015, 0.72, 0.36),
+                r("sloppy", 4.0, 0.14, 0.03, 0.03, 0.02, 0.03, 0.72, 0.36),
                 r("wild", 6.0, 0.45, 0.04, 0.04, 0.02, 0.04, 0.85, 0.75),
             ],
             near: 0.72,

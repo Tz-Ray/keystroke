@@ -234,6 +234,8 @@ impl Bench {
             "lazy",
             "untrusted",
             "unknown",
+            "possessive",
+            "repeated",
             "mixed",
             "punctuation",
             "prior",

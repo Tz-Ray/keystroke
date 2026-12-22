@@ -28,6 +28,8 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
     Plain,
+    /// A capital at the start of a sentence, where every word has one.
+    First,
     /// A capital in the middle of a sentence: probably a name.
     Name,
     /// `NASA`, `iPhone`, `readLine`: written that way on purpose.
@@ -255,6 +257,12 @@ impl Rules {
         (out, false, trail)
     }
 
+    /// `cat` of `cat's`: any English noun can take the ending.
+    pub fn owner<'a>(&self, word: &'a str) -> Option<&'a str> {
+        word.strip_suffix("'s")
+            .filter(|w| !self.suffix && !self.elide_all && !w.is_empty())
+    }
+
     /// Whether the punctuation after the last word ends the sentence.
     fn ends(&self, sep: &str, last: Option<&Chunk>) -> bool {
         let mut dots = 0;
@@ -463,8 +471,12 @@ fn shapes(input: &str, chunks: &mut [Chunk]) {
             Shape::Plain
         } else if ups > 0 && !(first && ups == 1 && rest[0] && rest.len() > 1) {
             Shape::Coined // but `THe` is a slow finger on the Shift key
-        } else if first && !starts && !title && !rest.is_empty() {
-            Shape::Name
+        } else if first && !title && !rest.is_empty() {
+            if starts {
+                Shape::First
+            } else {
+                Shape::Name
+            }
         } else {
             Shape::Plain
         };
@@ -570,10 +582,10 @@ mod tests {
         use Shape::*;
         assert_eq!(
             shapes("Add AWS to Zabbix. Then rest"),
-            [Plain, Coined, Plain, Name, Plain, Plain]
+            [First, Coined, Plain, Name, First, Plain]
         );
         assert_eq!(shapes("THE LOUD CAT"), [Plain; 3]);
-        assert_eq!(shapes("THe iPhone and I"), [Plain, Coined, Plain, Plain]);
+        assert_eq!(shapes("THe iPhone and I"), [First, Coined, Plain, Plain]);
         assert_eq!(shapes("NASA"), [Plain]);
     }
 

@@ -220,7 +220,7 @@ impl Bench {
     }
 
     /// Coordinate descent: each option in turn, up and down, keeping gains.
-    pub fn tune(&self, start: Options, rounds: usize, out: &Path) -> Res<Options> {
+    pub fn tune(&self, start: Options, rounds: usize, only: &str, out: &Path) -> Res<Options> {
         let mut best: Value = serde_json::to_value(&start)?;
         let mut score = self.objective(&self.run(&start, 0));
         println!("start {score:.4}");
@@ -251,12 +251,13 @@ impl Bench {
             "cross_hand_swap",
             "level",
             "apostrophe",
+            "habit_weight",
         ] {
             names.push((format!("/params/{k}"), 1.6));
         }
         for r in 0..start.params.regimes.len() {
             for k in [
-                "prior", "sub", "ins", "del", "swap", "space", "sigma_x", "sigma_y",
+                "prior", "sub", "ins", "del", "swap", "space", "sigma_x", "sigma_y", "habit",
             ] {
                 names.push((
                     format!("/params/regimes/{r}/{k}"),
@@ -268,6 +269,7 @@ impl Bench {
                 ));
             }
         }
+        names.retain(|(name, _)| only.is_empty() || only.split(',').any(|o| name.contains(o)));
         for round in 0..rounds {
             let before = score;
             for (name, step) in &names {
@@ -323,6 +325,7 @@ pub fn main(tune: bool, args: &[&str]) -> Res<()> {
     let (mut limit, mut threads, mut show, mut rounds) = (usize::MAX, 4, 0, 3);
     let mut options = Options::default();
     let mut out = "build/options.json";
+    let mut only = "";
     let mut it = args[1..].iter();
     while let Some(&a) = it.next() {
         let mut value = || it.next().copied().ok_or(format!("{a} needs a value"));
@@ -332,13 +335,14 @@ pub fn main(tune: bool, args: &[&str]) -> Res<()> {
             "--show" => show = value()?.parse()?,
             "--rounds" => rounds = value()?.parse()?,
             "--out" => out = value()?,
+            "--only" => only = value()?,
             "--options" => options = serde_json::from_str(&std::fs::read_to_string(value()?)?)?,
             _ => files.push(a),
         }
     }
     let bench = Bench::load(Path::new(args[0]), &files, limit, threads)?;
     if tune {
-        options = bench.tune(options, rounds, Path::new(out))?;
+        options = bench.tune(options, rounds, only, Path::new(out))?;
     }
     let start = Instant::now();
     let scores = bench.run(&options, show);

@@ -356,7 +356,8 @@ impl Trie {
                 for h in &habits {
                     let next = &mut scratch.layers[(i + h.got.len()) % RING];
                     // The rank can only get worse further down the trie.
-                    if p.rank + h.cost > next.best + o.width {
+                    let cost = channel.least_habit + h.cost;
+                    if p.rank + cost > next.best + o.width {
                         break;
                     }
                     if h.at_start && inside {
@@ -367,7 +368,7 @@ impl Trie {
                         .iter()
                         .try_fold(p.node, |node, &s| self.child(node, s));
                     if let Some(c) = path {
-                        next.push(new(c, p.chain, p.cost + h.cost), o.width);
+                        next.push(new(c, p.chain, p.cost + cost), o.width);
                     }
                 }
                 // The word may end here.

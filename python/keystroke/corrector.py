@@ -52,9 +52,9 @@ class Correction:
     """A corrected text.
 
     `lang` and `layout` are what the text turned out to be typed in, `typing`
-    the way of typing that explains it best, from `careful` to `wild`. `cost`
-    is the negative log probability of this reading, `literal_cost` that of the
-    text being right as it was.
+    the way of typing that explains it best: `careful`, `hasty`, `sloppy`,
+    `wild` or `by ear`. `cost` is the negative log probability of this reading,
+    `literal_cost` that of the text being right as it was.
     """
 
     text: str

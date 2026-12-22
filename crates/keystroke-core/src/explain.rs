@@ -133,8 +133,9 @@ fn align(ch: &Channel, t: &Tables, want: &[Stroke], got: &[Stroke]) -> (f32, Vec
                     && (!h.at_end || edge(i + di))
                 {
                     let to = &mut table[(i + di) * w + j + dj];
-                    if best.0 + h.cost < to.0 {
-                        *to = (best.0 + h.cost, None, di, dj);
+                    let cost = best.0 + t.habit + h.cost;
+                    if cost < to.0 {
+                        *to = (cost, None, di, dj);
                     }
                 }
             }

@@ -28,10 +28,13 @@ pub struct Regime {
     /// Spread of the presses, in key widths, along and across the rows.
     pub sigma_x: f32,
     pub sigma_y: f32,
+    /// Cost of any misspelling habit, on top of its own.
+    pub habit: f32,
 }
 
 /// The mixture that says which wrong key a wrong press hits.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Params {
     pub regimes: Vec<Regime>,
     /// Weights of the reasons for a wrong key. They need not sum to one.
@@ -47,8 +50,7 @@ pub struct Params {
     pub level: f32,
     /// Chance of leaving out an apostrophe, which many people do on purpose.
     pub apostrophe: f32,
-    /// Cost of any misspelling habit, on top of its own, and the weight of its own.
-    pub habit: f32,
+    /// Weight of a misspelling habit's own cost.
     pub habit_weight: f32,
 }
 
@@ -82,7 +84,7 @@ pub const MAX_GOT: usize = 3;
 
 impl Default for Params {
     fn default() -> Self {
-        let r = |name: &str, prior, sub, ins, del, swap, space, sx, sy| Regime {
+        let r = |name: &str, prior, sub, ins, del, swap, space, sx, sy, habit| Regime {
             name: name.into(),
             prior,
             sub,
@@ -92,18 +94,23 @@ impl Default for Params {
             space,
             sigma_x: sx,
             sigma_y: sy,
+            habit,
         };
-        // On real keyboards six in ten wrong presses hit the key right beside
-        // the intended one, and few land on another row; only the wildest
-        // typing scatters both ways.
+        // Fingers stay on their row more easily than on their column, so
+        // misses spread further along the rows. Only the wildest typing
+        // scatters both ways.
         Params {
             regimes: vec![
                 r(
-                    "careful", 0.2, 0.006, 0.004, 0.006, 0.003, 0.004, 0.72, 0.36,
+                    "careful", 0.2, 0.006, 0.004, 0.006, 0.003, 0.004, 0.8, 0.5, 3.0,
                 ),
-                r("hasty", 2.0, 0.03, 0.015, 0.02, 0.012, 0.015, 0.72, 0.36),
-                r("sloppy", 4.0, 0.14, 0.03, 0.03, 0.02, 0.03, 0.72, 0.36),
-                r("wild", 6.0, 0.45, 0.04, 0.04, 0.02, 0.04, 0.85, 0.75),
+                r("hasty", 2.0, 0.03, 0.015, 0.02, 0.012, 0.015, 0.8, 0.5, 3.0),
+                // Careful fingers, but unsure of the spelling.
+                r(
+                    "by ear", 4.0, 0.01, 0.008, 0.012, 0.004, 0.004, 0.8, 0.5, 0.5,
+                ),
+                r("sloppy", 4.0, 0.14, 0.03, 0.03, 0.02, 0.03, 0.8, 0.5, 3.0),
+                r("wild", 6.0, 0.45, 0.04, 0.04, 0.02, 0.04, 0.85, 0.75, 3.0),
             ],
             near: 0.72,
             mirror: 0.03,
@@ -113,7 +120,6 @@ impl Default for Params {
             cross_hand_swap: 2.0,
             level: 2.0,
             apostrophe: 0.12,
-            habit: 3.0,
             habit_weight: 1.0,
         }
     }
@@ -133,10 +139,14 @@ pub struct Channel {
     rewrites: FxHashMap<Stroke, Vec<Rewrite>>,
     /// The press that types a space.
     pub space: Stroke,
+    /// The least that any way of typing charges for a habit.
+    pub least_habit: f32,
 }
 
 pub struct Tables {
     pub hit: f32,
+    /// Cost of any habit, on top of its own.
+    pub habit: f32,
     sub: Vec<f32>,
     ins: Vec<f32>,
     del: Vec<f32>,
@@ -159,7 +169,7 @@ impl Channel {
             let r = Rewrite {
                 want: bare(&h.want),
                 got: bare(&h.got),
-                cost: params.habit + params.habit_weight * h.cost,
+                cost: params.habit_weight * h.cost,
                 at_start: h.want.starts_with('^'),
                 at_end: h.want.ends_with('$'),
             };
@@ -176,12 +186,14 @@ impl Channel {
             list.sort_by(|a, b| a.cost.total_cmp(&b.cost));
         }
         let space = geometry.space.unwrap_or(FOREIGN);
+        let least_habit = params.regimes.iter().map(|r| r.habit).fold(BIG, f32::min);
         Channel {
             params,
             regimes,
             hand: geometry.hand.clone(),
             rewrites,
             space,
+            least_habit,
         }
     }
 
@@ -293,11 +305,12 @@ impl Channel {
                         continue;
                     }
                     let to = (i + h.want.len()) * w + j + h.got.len();
-                    if c + h.cost < d[to]
+                    let c = c + t.habit + h.cost;
+                    if c < d[to]
                         && (!h.at_start || edge(i))
                         && (!h.at_end || edge(i + h.want.len()))
                     {
-                        d[to] = c + h.cost;
+                        d[to] = c;
                     }
                 }
             }
@@ -381,6 +394,7 @@ fn tables(p: &Params, r: &Regime, g: &Geometry, layout: &Layout) -> Tables {
     }
     let keep = 1.0 - (r.sub + r.ins + r.del + r.swap).min(0.95);
     Tables {
+        habit: r.habit,
         hit: nl(keep),
         sub,
         ins,

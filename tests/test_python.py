@@ -46,7 +46,7 @@ def test_corrects_with_context(english):
         (9, 18, "vhatixyrt", "character")
     ]
     assert (r.lang, r.layout, r.reading.kind) == ("en", "us", "direct")
-    assert r.typing in ("careful", "hasty", "sloppy", "wild")
+    assert r.typing in ("careful", "hasty", "by ear", "sloppy", "wild")
     assert r.cost < r.literal_cost
 
 

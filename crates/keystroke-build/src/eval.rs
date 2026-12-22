@@ -229,6 +229,8 @@ impl Bench {
             "lm_weight",
             "caution",
             "caution_known",
+            "caution_name",
+            "caution_coined",
             "lazy",
             "untrusted",
             "unknown",

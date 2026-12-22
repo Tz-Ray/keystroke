@@ -12,7 +12,7 @@ use crate::channel::{Channel, Params};
 use crate::layout::{strip_marks, Geometry, Layout, Stroke, FOREIGN};
 use crate::lm::{State, WordId};
 use crate::model::{Model, BOS, EOS, NUM, SPECIALS, UNK};
-use crate::text::{self, Chunk, Kind, Rules};
+use crate::text::{self, Chunk, Kind, Rules, Shape};
 use crate::trie::{Scratch, SearchOptions, Trie, ENDING, LAZY};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -24,6 +24,9 @@ pub struct Options {
     /// Extra cost of changing a word, and more for one that is a known word.
     pub caution: f32,
     pub caution_known: f32,
+    /// Extra cost of changing what looks like a name, or an acronym or coinage.
+    pub caution_name: f32,
+    pub caution_coined: f32,
     /// Cost of typing a word without its accents.
     pub lazy: f32,
     /// Extra cost of a word that no independent list has.
@@ -49,6 +52,8 @@ impl Default for Options {
             lm_weight: 1.0,
             caution: 0.5,
             caution_known: 1.0,
+            caution_name: 2.5,
+            caution_coined: 7.0,
             lazy: 1.5,
             untrusted: 1.0,
             unknown: 0.0,
@@ -308,6 +313,12 @@ impl Engine {
         absorbed.push_str(&input[chunks[j - 1].end..end]);
         let absorbed = self.punctuation(&absorbed);
         let known = chunks[i..j].iter().all(|c| self.is_known(c));
+        let shy = |c: &Chunk| match c.shape {
+            Shape::Plain => 0.0,
+            Shape::Name => o.caution_name,
+            Shape::Coined => o.caution_coined,
+        };
+        let shy = chunks[i..j].iter().map(shy).fold(0.0, f32::max);
         let cores: Vec<&str> = chunks[i..j].iter().map(|c| c.core.as_str()).collect();
         let apart = cores.join(" ");
         for f in found {
@@ -343,7 +354,7 @@ impl Engine {
             if j - i > 1 && !moved_space(&apart, &spelled) {
                 continue;
             }
-            fixed += o.caution + if known { o.caution_known } else { 0.0 };
+            fixed += shy + o.caution + if known { o.caution_known } else { 0.0 };
             let typing = (0..self.channel.regimes.len())
                 .map(|r| self.channel.cost(r, &want, &presses))
                 .collect();

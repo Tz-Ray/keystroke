@@ -24,6 +24,16 @@ pub enum Kind {
     Skip,
 }
 
+/// What the capitals say about a word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Plain,
+    /// A capital in the middle of a sentence: probably a name.
+    Name,
+    /// `NASA`, `iPhone`, `readLine`: written that way on purpose.
+    Coined,
+}
+
 /// A run of letters, digits and apostrophes, or a whole address.
 #[derive(Clone, Debug)]
 pub struct Chunk {
@@ -36,6 +46,7 @@ pub struct Chunk {
     /// The language model's words for it.
     pub tokens: Vec<String>,
     pub ends_sentence: bool,
+    pub shape: Shape,
 }
 
 /// How a language writes its words.
@@ -288,6 +299,7 @@ impl Rules {
                 }
             }
         }
+        shapes(input, &mut out);
         out
     }
 
@@ -311,6 +323,7 @@ impl Rules {
                 core: String::new(),
                 tokens: vec![UNKNOWN.to_owned()],
                 ends_sentence: input[cut..end].contains(['!', '?']),
+                shape: Shape::Plain,
             });
             return;
         }
@@ -364,6 +377,7 @@ impl Rules {
             core,
             tokens,
             ends_sentence: false,
+            shape: Shape::Plain,
         });
     }
 
@@ -386,6 +400,7 @@ impl Rules {
             core,
             tokens,
             ends_sentence: false,
+            shape: Shape::Plain,
         }
     }
 
@@ -413,6 +428,47 @@ impl Rules {
             return capital(word);
         }
         word.to_owned()
+    }
+}
+
+fn shapes(input: &str, chunks: &mut [Chunk]) {
+    let capitals = |c: &Chunk| {
+        let mut letters = input[c.start..c.end]
+            .chars()
+            .filter(|&c| is_letter(c) && !is_accent(c));
+        let first = letters.next().is_some_and(char::is_uppercase);
+        let rest: Vec<bool> = letters.map(char::is_uppercase).collect();
+        (first, rest)
+    };
+    let shouted = |c: &Chunk| {
+        let (first, rest) = capitals(c);
+        first && rest.iter().all(|&u| u)
+    };
+    // With caps lock on, capitals say nothing.
+    let long: Vec<&Chunk> = chunks
+        .iter()
+        .filter(|c| c.core.chars().count() > 1)
+        .collect();
+    let loud = long.iter().filter(|c| shouted(c)).count();
+    let caps_lock = loud * 2 > long.len();
+    let title = chunks.len() > 2 && {
+        let up = chunks.iter().filter(|c| capitals(c).0).count();
+        up * 4 > chunks.len() * 3
+    };
+    let mut starts = true;
+    for c in chunks {
+        let (first, rest) = capitals(c);
+        let ups = rest.iter().filter(|&&u| u).count();
+        c.shape = if caps_lock {
+            Shape::Plain
+        } else if ups > 0 && !(first && ups == 1 && rest[0] && rest.len() > 1) {
+            Shape::Coined // but `THe` is a slow finger on the Shift key
+        } else if first && !starts && !title && !rest.is_empty() {
+            Shape::Name
+        } else {
+            Shape::Plain
+        };
+        starts = c.ends_sentence;
     }
 }
 
@@ -505,6 +561,20 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn capitals() {
+        let en = Rules::new("en");
+        let shapes = |t: &str| en.chunks(t).iter().map(|c| c.shape).collect::<Vec<_>>();
+        use Shape::*;
+        assert_eq!(
+            shapes("Add AWS to Zabbix. Then rest"),
+            [Plain, Coined, Plain, Name, Plain, Plain]
+        );
+        assert_eq!(shapes("THE LOUD CAT"), [Plain; 3]);
+        assert_eq!(shapes("THe iPhone and I"), [Plain, Coined, Plain, Plain]);
+        assert_eq!(shapes("NASA"), [Plain]);
     }
 
     #[test]

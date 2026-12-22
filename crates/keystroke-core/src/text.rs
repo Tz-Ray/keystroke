@@ -64,7 +64,11 @@ pub struct Rules {
     turkish: bool,
     semicolon: bool,
     abbreviations: FxHashSet<String>,
+    /// Writes compounds as one word: `Schreibmethoden`.
+    pub compounds: bool,
 }
+
+const COMPOUNDING: [&str; 10] = ["de", "nl", "sv", "da", "nb", "nn", "is", "fi", "et", "hu"];
 
 pub fn is_digit(c: char) -> bool {
     if c.is_ascii() {
@@ -133,6 +137,7 @@ impl Rules {
             turkish: flag("turkish_case"),
             semicolon: flag("semicolon_ends_sentence"),
             abbreviations: set("abbreviations"),
+            compounds: COMPOUNDING.contains(&lang),
         }
     }
 

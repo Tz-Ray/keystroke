@@ -228,11 +228,13 @@ impl Bench {
             "lazy",
             "untrusted",
             "unknown",
+            "compound",
             "possessive",
             "repeated",
             "mixed",
             "punctuation",
             "prior",
+            "split",
         ] {
             names.push((format!("/{k}"), 1.3));
         }

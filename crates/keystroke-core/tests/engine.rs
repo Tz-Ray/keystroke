@@ -309,3 +309,30 @@ fn stray_symbols_inside_a_word_are_presses() {
         assert_eq!(e.correct(text).text, text);
     }
 }
+
+#[test]
+fn german_puts_words_together() {
+    let words = [
+        ("das", 9000.0),
+        ("ist", 9000.0),
+        ("die", 9000.0),
+        ("und", 9000.0),
+        ("neue", 300.0),
+        ("schreib", 3.0),
+        ("methoden", 9.0),
+        ("mode", 9.0),
+        ("hauptstadt", 9.0),
+        ("stark", 200.0),
+    ];
+    let e = engine("de", "de", &words);
+    for (typed, meant) in [
+        ("neue Schreibmethoden", "neue Schreibmethoden"),
+        ("die Modehauptstsdt", "die Modehauptstadt"),
+        ("dasist die Hauptstadt", "das ist die Hauptstadt"),
+    ] {
+        assert_eq!(e.correct(typed).text, meant, "{typed}");
+    }
+    let e = engine("en", "us", &words);
+    assert_eq!(e.correct("mode hauptstadt").text, "mode hauptstadt");
+    assert_eq!(e.correct("modehauptstadt").text, "mode hauptstadt");
+}

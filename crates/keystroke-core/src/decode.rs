@@ -33,6 +33,8 @@ pub struct Options {
     pub untrusted: f32,
     /// Cost per character of an unknown word, on top of the character model.
     pub unknown: f32,
+    /// Cost of putting words together, in languages that write them as one.
+    pub compound: f32,
     /// Cost of `'s` on a word that is rarely seen with it.
     pub possessive: f32,
     /// What every repetition of an unknown name takes off its cost.
@@ -66,6 +68,7 @@ impl Default for Options {
             lazy: 1.5,
             untrusted: 3.0,
             unknown: 0.0,
+            compound: 2.0,
             possessive: 4.0,
             repeated: 5.0,
             mixed: 3.0,
@@ -251,18 +254,75 @@ impl Engine {
             } else if let Some((stem, ending)) = text::split_stem(t, &self.model) {
                 ids.extend([stem, ending]);
             } else {
-                ids.push(UNK);
-                cost +=
+                let new =
                     o.lm_weight * self.model.chars.cost(t) + o.unknown * t.chars().count() as f32;
+                match self.compound(t) {
+                    Some((last, rest))
+                        if rest + self.word_cost(last) < new + self.word_cost(UNK) =>
+                    {
+                        ids.push(last);
+                        cost += rest;
+                    }
+                    _ => {
+                        ids.push(UNK);
+                        cost += new;
+                    }
+                }
             }
         }
         (ids, cost)
+    }
+
+    /// Whether compounds are made with this word. Little words are not, or
+    /// every missing space would look like one.
+    fn combines(&self, w: WordId) -> bool {
+        let id = w & !LAZY;
+        let word = self.model.word(id);
+        let noun = self.model.usual(id).starts_with(char::is_uppercase);
+        let long = if noun { 3 } else { 4 };
+        self.model.trusted[id as usize]
+            && word.chars().count() >= long
+            && (noun || self.model.lm.unigram(id) > 8.0)
+    }
+
+    /// An unknown word as a compound of known ones: the last, which decides
+    /// how it fits the sentence, and the cost of those before it.
+    fn compound(&self, word: &str) -> Option<(WordId, f32)> {
+        if !self.rules.compounds {
+            return None;
+        }
+        let cuts: Vec<usize> = word
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain([word.len()])
+            .collect();
+        // For every cut: the cheapest way there, its last word and what came before.
+        let mut best: Vec<Option<(f32, WordId, f32)>> = vec![None; cuts.len()];
+        for j in 3..cuts.len() {
+            for i in 0..=j - 3 {
+                let before = match best[i] {
+                    _ if i == 0 => 0.0,
+                    Some((cost, _, _)) => cost + self.options.compound,
+                    None => continue,
+                };
+                let part = &word[cuts[i]..cuts[j]];
+                let Some(w) = self.model.id(part).filter(|&w| self.combines(w)) else {
+                    continue;
+                };
+                let cost = before + self.word_cost(w);
+                if best[j].map_or(true, |b| cost < b.0) {
+                    best[j] = Some((cost, w, before));
+                }
+            }
+        }
+        best.pop()?.map(|(_, last, before)| (last, before))
     }
 
     fn is_known(&self, chunk: &Chunk) -> bool {
         chunk.tokens.iter().all(|t| {
             self.model.id(t).is_some()
                 || text::split_stem(t, &self.model).is_some()
+                || self.compound(t).is_some()
                 || self
                     .rules
                     .owner(t)
@@ -372,7 +432,15 @@ impl Engine {
         let shy = chunks[i..j].iter().map(shy).fold(0.0, f32::max);
         let cores: Vec<&str> = chunks[i..j].iter().map(|c| c.core.as_str()).collect();
         let apart = cores.join(" ");
-        for f in found {
+        // Two words found where one was typed may be a compound as well.
+        let both = found.iter().flat_map(|f| {
+            let compound = self.rules.compounds
+                && j - i == 1
+                && f.words.len() > 1
+                && f.words.iter().all(|&w| self.combines(w));
+            [Some((f, false)), compound.then_some((f, true))]
+        });
+        for (f, joined) in both.flatten() {
             let mut want: Vec<Stroke> = vec![];
             let mut fixed = -absorbed;
             let mut spelled = String::new();
@@ -380,7 +448,7 @@ impl Engine {
             for &w in &f.words {
                 let id = w & !LAZY;
                 let word = self.model.word(id);
-                if !(glued || self.rules.glues_before(word)) {
+                if !(glued || joined || self.rules.glues_before(word)) {
                     want.push(self.channel.space);
                     spelled.push(' ');
                 }
@@ -407,7 +475,13 @@ impl Engine {
             }
             fixed += shy + o.caution + if known { o.caution_known } else { 0.0 };
             let typing = self.channel.costs(&want, &presses);
-            let words = f.words.iter().map(|w| w & !LAZY).collect();
+            let mut words: Vec<WordId> = f.words.iter().map(|w| w & !LAZY).collect();
+            if joined {
+                let last = words.pop().unwrap_or(UNK);
+                let rest = words.iter().map(|&w| self.word_cost(w) + o.compound);
+                fixed += rest.sum::<f32>();
+                words = vec![last];
+            }
             out.push(Arc_ {
                 to: j,
                 words,

@@ -1,18 +1,18 @@
 //! Scores the engine on benchmark files and tunes its options on them.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Instant;
 
-use keystroke_core::{Engine, Geometry, Layout, Model, Options};
+use keystroke_core::{Corrector, Model, Options};
 use serde_json::{json, Value};
 
 use crate::Res;
 
 struct Item {
-    layout: usize,
+    layout: String,
     text: String,
     target: Vec<String>,
 }
@@ -59,17 +59,20 @@ fn distance(a: &[String], b: &[String]) -> usize {
 }
 
 pub struct Bench {
-    geometry: Geometry,
-    engines: Vec<Engine>,
+    corrector: Corrector,
+    lang: String,
     pub sets: Vec<Set>,
     threads: usize,
 }
 
 impl Bench {
     pub fn load(model: &Path, files: &[&str], limit: usize, threads: usize) -> Res<Self> {
-        let model = Arc::new(Model::from_bytes(&std::fs::read(model)?)?);
-        let geometry = Geometry::from_json(&std::fs::read_to_string("data/geometry.json")?)?;
-        let mut ids: BTreeMap<String, usize> = BTreeMap::new();
+        let model = Model::from_bytes(&std::fs::read(model)?)?;
+        let lang = model.lang.clone();
+        let geometry = std::fs::read_to_string("data/geometry.json")?;
+        let mut corrector = Corrector::new(&geometry, Options::default())?;
+        corrector.add(model)?;
+        let mut layouts: BTreeSet<String> = BTreeSet::new();
         let mut sets = vec![];
         for f in files {
             if f.contains(".test.") {
@@ -78,14 +81,13 @@ impl Bench {
             let mut items = vec![];
             for line in std::fs::read_to_string(f)?.lines() {
                 let v: Value = serde_json::from_str(line)?;
-                if v["lang"] != model.lang.as_str() {
+                if v["lang"] != lang.as_str() {
                     continue;
                 }
                 let get = |k: &str| v[k].as_str().unwrap_or_default().to_owned();
-                let n = ids.len();
-                let layout = *ids.entry(get("layout")).or_insert(n);
+                layouts.insert(get("layout"));
                 items.push(Item {
-                    layout,
+                    layout: get("layout"),
                     text: get("text"),
                     target: words(&get("target")),
                 });
@@ -100,23 +102,15 @@ impl Bench {
                 .into_owned();
             sets.push(Set { name, items });
         }
-        let mut order: Vec<(&String, &usize)> = ids.iter().collect();
-        order.sort_by_key(|p| p.1);
-        let mut engines = vec![];
-        for (id, _) in order {
+        for id in layouts {
             let json = std::fs::read_to_string(format!("data/layouts/{id}.json"))
                 .map_err(|e| format!("layout {id:?}: {e}"))?;
-            let layout = Layout::from_json(&json, &geometry)?;
-            engines.push(Engine::new(
-                model.clone(),
-                &geometry,
-                layout,
-                Options::default(),
-            ));
+            corrector.add_layout(&json)?;
+            corrector.engine(&lang, &id)?;
         }
         Ok(Bench {
-            geometry,
-            engines,
+            corrector,
+            lang,
             sets,
             threads,
         })
@@ -124,8 +118,7 @@ impl Bench {
 
     /// Scores every set; `show` prints that many mistakes of each.
     pub fn run(&self, options: &Options, show: usize) -> Vec<Score> {
-        let make = |e: &Engine| e.with_options(&self.geometry, options.clone());
-        let engines: Vec<Engine> = self.engines.iter().map(make).collect();
+        let corrector = self.corrector.with_options(options.clone());
         let all: Vec<(usize, &Item)> = self
             .sets
             .iter()
@@ -144,7 +137,8 @@ impl Bench {
                     loop {
                         let k = next.fetch_add(1, Ordering::Relaxed);
                         let Some(&(s, item)) = all.get(k) else { break };
-                        let out = engines[item.layout].correct(&item.text).text;
+                        let out = corrector.correct(&item.text, &self.lang, &item.layout, &[]);
+                        let out = out.expect("the model and the layouts are loaded").text;
                         let before = distance(&words(&item.text), &item.target);
                         let after = distance(&words(&out), &item.target);
                         let m = &mut mine[s];

@@ -66,6 +66,23 @@ impl Corrector {
         self.engines.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The same corrector with other options. Models are shared, not copied.
+    pub fn with_options(&self, options: Options) -> Self {
+        let again = |e: &Arc<Engine>| Arc::new(e.with_options(&self.geometry, options.clone()));
+        let engines = self
+            .engines()
+            .iter()
+            .map(|(k, e)| (k.clone(), again(e)))
+            .collect();
+        Corrector {
+            geometry: self.geometry.clone(),
+            layouts: self.layouts.clone(),
+            models: self.models.clone(),
+            engines: Mutex::new(engines),
+            options,
+        }
+    }
+
     pub fn add_layout(&mut self, json: &str) -> Result<String> {
         let layout = Layout::from_json(json, &self.geometry)?;
         let id = layout.id.clone();

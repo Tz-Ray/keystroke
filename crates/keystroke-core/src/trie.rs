@@ -147,6 +147,9 @@ pub struct SearchOptions {
     pub width: f32,
     /// How much a common word counts while its end is still unknown.
     pub prior: f32,
+    /// Allowance for every finished word, which has paid in full for what
+    /// others still have ahead of them. It only guides the search.
+    pub split: f32,
     /// Results returned.
     pub keep: usize,
     /// Which way of typing to search under.
@@ -167,6 +170,8 @@ struct Partial {
     node: u32,
     /// Finished words before this one: an index into `Scratch::chains`.
     chain: u32,
+    /// How many finished words that is.
+    done: u8,
     cost: f32,
     rank: f32,
 }
@@ -289,11 +294,12 @@ impl Trie {
         let t = &channel.regimes[o.regime];
         let space = channel.space;
         let n = got.len();
-        let new = |node: u32, chain: u32, cost: f32| Partial {
+        let new = |node: u32, (chain, done): (u32, u8), cost: f32| Partial {
             node,
             chain,
+            done,
             cost,
-            rank: cost + o.prior * self.best[node as usize],
+            rank: cost + o.prior * self.best[node as usize] - o.split * done as f32,
         };
         for l in &mut scratch.layers {
             l.reset();
@@ -306,7 +312,7 @@ impl Trie {
             before: 0,
             length: 0,
         });
-        scratch.layers[0].push(new(0, 0, 0.0), o.width);
+        scratch.layers[0].push(new(0, (0, 0), 0.0), o.width);
         for i in 0..=n {
             let mut here = std::mem::take(&mut scratch.layers[i % RING]);
             // Nothing worse than the last partial word kept may join this layer.
@@ -337,21 +343,27 @@ impl Trie {
                     if s == ENDING {
                         continue;
                     }
-                    here.add(new(c, p.chain, p.cost + channel.del(t, prev, s)), limit);
+                    here.add(
+                        new(c, (p.chain, p.done), p.cost + channel.del(t, prev, s)),
+                        limit,
+                    );
                     if i < n {
                         let cost = p.cost + channel.sub(t, s, got[i]);
-                        scratch.layers[(i + 1) % RING].push(new(c, p.chain, cost), o.width);
+                        scratch.layers[(i + 1) % RING]
+                            .push(new(c, (p.chain, p.done), cost), o.width);
                     }
                     if i + 1 < n && s == got[i + 1] {
                         if let Some(d) = self.child(c, got[i]) {
                             let cost = p.cost + channel.swap(t, s, got[i]);
-                            scratch.layers[(i + 2) % RING].push(new(d, p.chain, cost), o.width);
+                            scratch.layers[(i + 2) % RING]
+                                .push(new(d, (p.chain, p.done), cost), o.width);
                         }
                     }
                 }
                 if i < n {
                     let cost = p.cost + channel.ins(t, prev, None, got[i]);
-                    scratch.layers[(i + 1) % RING].push(new(p.node, p.chain, cost), o.width);
+                    scratch.layers[(i + 1) % RING]
+                        .push(new(p.node, (p.chain, p.done), cost), o.width);
                 }
                 for h in &habits {
                     let next = &mut scratch.layers[(i + h.got.len()) % RING];
@@ -368,7 +380,7 @@ impl Trie {
                         .iter()
                         .try_fold(p.node, |node, &s| self.child(node, s));
                     if let Some(c) = path {
-                        next.push(new(c, p.chain, p.cost + cost), o.width);
+                        next.push(new(c, (p.chain, p.done), p.cost + cost), o.width);
                     }
                 }
                 // The word may end here.
@@ -387,7 +399,7 @@ impl Trie {
                     } else if more {
                         let missing = cost + channel.del(t, None, space);
                         let typed = cost + channel.sub(t, space, got[i]);
-                        let root = o.prior * self.best[0];
+                        let root = o.prior * self.best[0] - o.split * (p.done + 1) as f32;
                         let next = &scratch.layers[(i + 1) % RING];
                         let stay = got[i] != space && missing + root <= limit;
                         let go = typed + root <= next.best + o.width;
@@ -395,16 +407,17 @@ impl Trie {
                         if stay || go || glued || self.endings.is_some() {
                             let c = scratch.chain(p.chain, w);
                             if glued {
-                                here.add(new(0, c, cost), limit);
+                                here.add(new(0, (c, p.done + 1), cost), limit);
                             }
                             if let Some(e) = self.endings {
-                                here.add(new(e, c, cost), limit);
+                                here.add(new(e, (c, p.done + 1), cost), limit);
                             }
                             if stay {
-                                here.add(new(0, c, missing), limit);
+                                here.add(new(0, (c, p.done + 1), missing), limit);
                             }
                             if go {
-                                scratch.layers[(i + 1) % RING].push(new(0, c, typed), o.width);
+                                scratch.layers[(i + 1) % RING]
+                                    .push(new(0, (c, p.done + 1), typed), o.width);
                             }
                         }
                     }

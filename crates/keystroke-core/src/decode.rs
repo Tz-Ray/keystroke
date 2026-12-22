@@ -44,7 +44,12 @@ pub struct Options {
     pub beam: usize,
     pub width: f32,
     pub prior: f32,
+    pub split: f32,
     pub keep: usize,
+    /// The same three for words that make no sense as they stand.
+    pub wide_beam: usize,
+    pub wide_width: f32,
+    pub wide_keep: usize,
     /// Sentence hypotheses kept at every word.
     pub paths: usize,
 }
@@ -68,7 +73,11 @@ impl Default for Options {
             beam: 80,
             width: 10.0,
             prior: 0.6,
+            split: 4.0,
             keep: 20,
+            wide_beam: 300,
+            wide_width: 14.0,
+            wide_keep: 40,
             paths: 10,
         }
     }
@@ -318,11 +327,18 @@ impl Engine {
             return;
         }
         let presses = self.channel.typed(&got);
+        let known = chunks[i..j].iter().all(|c| self.is_known(c));
+        let (beam, width, keep) = if known {
+            (o.beam, o.width, o.keep)
+        } else {
+            (o.wide_beam, o.wide_width, o.wide_keep)
+        };
         let search = SearchOptions {
-            beam: o.beam,
-            width: o.width,
+            beam,
+            width,
             prior: o.prior,
-            keep: o.keep,
+            split: o.split,
+            keep,
             regime,
             max_words: (j - i) as u8
                 + chunks[i..j]
@@ -345,7 +361,6 @@ impl Engine {
         for pair in chunks[i..j].windows(2) {
             absorbed += self.punctuation(&input[pair[0].end..pair[1].start]);
         }
-        let known = chunks[i..j].iter().all(|c| self.is_known(c));
         let shy = |c: &Chunk| match c.shape {
             Shape::Plain => 0.0,
             Shape::First if known => 0.0,

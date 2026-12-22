@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:">
+<meta name="color-scheme" content="light dark">
+<title>Keystroke: autocorrect that follows your fingers</title>
+<meta name="description" content="Type badly and see which keys you meant. An open-source autocorrect engine that runs in this page.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/national-park-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="top">
+  <p class="name">Keystroke</p>
+  <a href="https://github.com/Tz-Ray/keystroke">Source on GitHub</a>
+</header>
+
+<main>
+  <div class="intro">
+    <h1>Type badly. It works out which keys you meant.</h1>
+    <p>Most correctors compare spellings. Keystroke looks at where your fingers landed on your keyboard, and at the sentence around the word.</p>
+  </div>
+
+  <div class="controls">
+    <div class="choices">
+      <form class="setup" id="setup" aria-label="Language and keyboard">
+        <label>Language <select id="lang" disabled></select></label>
+        <label>Keyboard <select id="layout" disabled></select></label>
+        <label>I also type <select id="also" disabled></select></label>
+      </form>
+      <div class="examples" role="group" aria-label="Examples">
+        <button type="button" class="cap" data-example="misses">Near misses</button>
+        <button type="button" class="cap" data-example="shifted">Shifted hands</button>
+        <button type="button" class="cap" data-example="layout">Wrong layout</button>
+        <button type="button" class="cap" data-example="spaces">Lost spaces</button>
+      </div>
+    </div>
+    <div class="sloppy">
+      <label for="slop">Sloppy fingers</label>
+      <input type="range" id="slop" min="0" max="70" value="0" disabled aria-describedby="slop-text">
+      <p><span id="slop-text">Drag to type a sentence with worse and worse aim.</span> <button type="button" class="link" id="again" hidden>Slip differently</button></p>
+    </div>
+  </div>
+
+  <div class="bench">
+    <section class="writing" aria-label="Text">
+      <label class="tag" for="typed">What you typed</label>
+      <textarea id="typed" rows="2" maxlength="2000" dir="auto" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">the main vhatixyrt</textarea>
+
+      <p class="tag" id="meant-tag">What you meant</p>
+      <div class="meant" id="meant" dir="auto" role="group" aria-labelledby="meant-tag"></div>
+      <div class="loading" id="loading" hidden>
+        <progress id="progress" max="1"></progress>
+        <span id="loading-text" role="status"></span>
+        <button type="button" class="cap" id="retry" hidden>Try again</button>
+      </div>
+      <p class="status"><span id="status"></span> <button type="button" class="link" id="copy" hidden>Copy the result</button></p>
+    </section>
+
+    <section class="fingers" aria-label="Key presses">
+      <p class="note" id="note"></p>
+      <ol class="presses" id="presses" aria-label="Presses of the selected word"></ol>
+      <div class="board" id="board"></div>
+      <p class="key">
+        <span class="landed">Where the finger landed</span>
+        <span class="aimed">The key it was meant for</span>
+        <span class="corner" id="corner" hidden></span>
+      </p>
+    </section>
+
+    <section class="others" id="others" aria-labelledby="others-tag" hidden>
+      <p class="tag" id="others-tag">It could have been</p>
+      <div id="alternatives" role="group" aria-labelledby="others-tag"></div>
+    </section>
+  </div>
+
+  <section class="how" aria-label="How it works">
+    <div>
+      <h2>Keys, not letters</h2>
+      <p>As spellings, <i>vhatixyrt</i> and <i>character</i> have little in common. As key presses, almost every one landed next to the right key.</p>
+    </div>
+    <div>
+      <h2>Any layout</h2>
+      <p>Text becomes physical keys first, so the same engine works for QWERTY, AZERTY, Cyrillic or Korean. It can tell when the wrong layout was on.</p>
+    </div>
+    <div>
+      <h2>Nothing leaves this page</h2>
+      <p>The engine and its language model run in your browser. What you type is not sent anywhere.</p>
+    </div>
+  </section>
+</main>
+<noscript><p class="noscript">This page needs JavaScript to run the engine.</p></noscript>
+</body>
+</html>

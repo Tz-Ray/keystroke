@@ -1,0 +1,41 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "keystroke-autocorrect"
+description = "Autocorrect that thinks in key presses: aware of the keyboard layout and of the sentence"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE", "data/layouts/LICENSE-xkeyboard-config"]
+keywords = ["autocorrect", "spelling", "typo", "keyboard", "layout", "nlp"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Natural Language :: English",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Text Processing :: Linguistic",
+    "Typing :: Typed",
+]
+dynamic = ["version"]
+
+[project.urls]
+Repository = "https://github.com/Tz-Ray/keystroke"
+
+[project.scripts]
+keystroke = "keystroke.cli:main"
+
+[tool.maturin]
+manifest-path = "crates/keystroke-py/Cargo.toml"
+python-source = "python"
+module-name = "keystroke._core"
+include = [{ path = "data/**/*", format = "sdist" }]
+# A bug in the engine should raise in Python, not end the process.
+config = ["profile.release.panic='unwind'"]
+
+[tool.maturin.sbom]
+# It would list the folders of the machine that built the wheel.
+rust = false

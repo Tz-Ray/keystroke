@@ -13,6 +13,8 @@ use crate::Res;
 
 struct Item {
     layout: String,
+    /// The layout that was switched on, if it was the wrong one.
+    active: Option<String>,
     text: String,
     target: Vec<String>,
 }
@@ -85,9 +87,12 @@ impl Bench {
                     continue;
                 }
                 let get = |k: &str| v[k].as_str().unwrap_or_default().to_owned();
+                let active = v["active"].as_str().map(str::to_owned);
                 layouts.insert(get("layout"));
+                layouts.extend(active.clone());
                 items.push(Item {
                     layout: get("layout"),
+                    active,
                     text: get("text"),
                     target: words(&get("target")),
                 });
@@ -137,7 +142,12 @@ impl Bench {
                     loop {
                         let k = next.fetch_add(1, Ordering::Relaxed);
                         let Some(&(s, item)) = all.get(k) else { break };
-                        let out = corrector.correct(&item.text, &self.lang, &item.layout, &[]);
+                        let own = [(self.lang.clone(), item.layout.clone())];
+                        let (on, others) = match &item.active {
+                            Some(active) => (active, &own[..]),
+                            None => (&item.layout, &[][..]),
+                        };
+                        let out = corrector.correct(&item.text, &self.lang, on, others);
                         let out = out.expect("the model and the layouts are loaded").text;
                         let before = distance(&words(&item.text), &item.target);
                         let after = distance(&words(&out), &item.target);

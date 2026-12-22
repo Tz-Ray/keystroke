@@ -15,6 +15,8 @@ const SHIFTED_HANDS: f32 = 9.0;
 const WRONG_LAYOUT: f32 = 7.0;
 /// They are only tried when this much of the text makes no sense as it stands.
 const UNREADABLE: f32 = 0.3;
+/// The same for a layout that the typist is known to use as well.
+const MISFIT: f32 = 0.05;
 
 /// How the text had to be read to make sense of it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -179,7 +181,8 @@ impl Corrector {
         if best.changes.is_empty() && engine.unknown_words(text) == 0 && others.is_empty() {
             return Ok(best);
         }
-        let unreadable = engine.unknown_share(text) >= UNREADABLE;
+        let share = engine.unknown_share(text);
+        let unreadable = share >= UNREADABLE;
         let mut consider = |c: Correction, extra: f32, reading, lang: &str, layout: &str| {
             if c.cost + extra < best.cost {
                 let to = c.text.clone();
@@ -225,7 +228,7 @@ impl Corrector {
                 continue;
             }
             let other = self.engine(other_lang, other_layout)?;
-            if other_layout != layout && unreadable {
+            if other_layout != layout && share >= MISFIT {
                 if let Some(t) = reread(text, &engine.layout, target) {
                     let reading = Reading::WrongLayout {
                         active: layout.into(),

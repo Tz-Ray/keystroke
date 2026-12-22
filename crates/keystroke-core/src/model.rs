@@ -17,6 +17,9 @@ pub const EOS: WordId = 2;
 pub const NUM: WordId = 3;
 pub const SPECIALS: [&str; 4] = ["<unk>", "<s>", "</s>", "<num>"];
 
+/// Cost of a word the typist added: that of a word used 20 times in a million.
+const PERSONAL: f32 = 10.8;
+
 #[derive(Clone, Debug, Default)]
 pub struct Model {
     pub lang: String,
@@ -184,6 +187,30 @@ impl Model {
             .get(word)
             .copied()
             .filter(|&w| w as usize >= SPECIALS.len())
+    }
+
+    /// Adds a word that the typist uses, or stands by one that is already
+    /// there. `written` is the word with its usual capitals.
+    pub fn learn(&mut self, word: &str, written: &str) {
+        let cost = pack_cost(PERSONAL);
+        let w = self.id(word).unwrap_or_else(|| {
+            let w = self.words.len() as WordId;
+            self.words.push(word.into());
+            self.ids.insert(word.into(), w);
+            self.trusted.push(true);
+            self.lm.uni.push(cost);
+            self.lm.uni_backoff.push(pack_backoff(0.0));
+            // Nothing is known about what follows it.
+            let end = self.lm.bi_start.last().copied().unwrap_or(0);
+            self.lm.bi_start.push(end);
+            w
+        });
+        self.trusted[w as usize] = true;
+        let known = &mut self.lm.uni[w as usize];
+        *known = cost.min(*known);
+        if written != word {
+            self.surface.insert(w, written.into());
+        }
     }
 
     pub fn word(&self, w: WordId) -> &str {

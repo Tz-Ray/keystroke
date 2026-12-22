@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::decode::{Change, Context, Correction, Engine, Options, Suggestion};
 use crate::layout::{err, is_mark, Geometry, Hand, Layout, Result, Stroke};
 use crate::model::Model;
+use crate::text::{Kind, Rules};
 
 /// Costs of the rarer explanations, in nats.
 const SHIFTED_HANDS: f32 = 9.0;
@@ -103,6 +104,36 @@ impl Corrector {
         self.models.retain(|m| m.lang != lang);
         self.models.push(Arc::new(model));
         Ok(lang)
+    }
+
+    /// Makes words known that the typist uses: names, jargon, slang.
+    pub fn add_words<S: AsRef<str>>(&mut self, lang: &str, words: &[S]) -> Result<()> {
+        let Some(model) = self.models.iter_mut().find(|m| m.lang == lang) else {
+            return err(format!("no model loaded for language {lang:?}"));
+        };
+        let rules = Rules::new(lang);
+        let mut new = vec![];
+        for word in words {
+            let word = word.as_ref().trim();
+            match &rules.chunks(word)[..] {
+                [c] if c.kind == Kind::Word
+                    && c.tokens.len() == 1
+                    && c.end - c.start == word.len() =>
+                {
+                    new.push((c.tokens[0].clone(), word));
+                }
+                _ => return err(format!("{word:?} is not a single word")),
+            }
+        }
+        self.engines
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|k, _| k.0 != lang);
+        let model = Arc::make_mut(model);
+        for (word, written) in new {
+            model.learn(&word, written);
+        }
+        Ok(())
     }
 
     pub fn languages(&self) -> Vec<&str> {

@@ -29,6 +29,8 @@ def model_dir(tmp_path, monkeypatch):
     (d / "en.ksm").write_bytes(keystroke.model_from_counts("en", ENGLISH))
     (d / "ru.ksm").write_bytes(keystroke.model_from_counts("ru", RUSSIAN))
     monkeypatch.setenv("KEYSTROKE_MODELS", str(d))
+    # A checkout may have real models in ./models.
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(models, "cache_dir", lambda: tmp_path / "cache")
     monkeypatch.delenv("KEYSTROKE_MODEL_URL", raising=False)
     return d
@@ -156,6 +158,19 @@ def test_options(model_dir):
         Corrector("en", options={"caution": "much"})
 
 
+def test_own_words():
+    typed = "hello Zhanna, the wrold is Zhamna"
+    before = Corrector.from_counts(ENGLISH).correct(typed).text
+    assert "Zhanna" not in before.replace("hello Zhanna", "")
+    c = Corrector.from_counts(ENGLISH, words=["Zhanna", "kubectl"])
+    assert c.correct(typed).text == "hello Zhanna, the world is Zhanna"
+    assert c.correct("this is kubectk").text == "this is kubectl"
+    with pytest.raises(ValueError, match="not a single word"):
+        Corrector.from_counts(ENGLISH, words=["two words"])
+    with pytest.raises(TypeError):
+        Corrector.from_counts(ENGLISH, words="word")
+
+
 def test_bad_counts():
     for counts in ({}, {"a": 0}, {"a": float("nan")}, {"": 1}):
         with pytest.raises(ValueError):
@@ -224,6 +239,13 @@ def test_command_line(model_dir, monkeypatch, capsys):
     assert "German (QWERTZ)" in capsys.readouterr().out
     assert cli.main(["fix", "--lang", "de", "x"]) == 1
     assert "error: no model for language 'de'" in capsys.readouterr().err
+
+
+def test_command_line_own_words(model_dir, tmp_path, capsys):
+    own = tmp_path / "words.txt"
+    own.write_text("Zhanna\n\nkubectl\n", "utf-8")
+    assert cli.main(["fix", "--words", str(own), "this is kubectk"]) == 0
+    assert capsys.readouterr().out == "this is kubectl\n"
 
 
 def test_command_line_reads_lines(model_dir):

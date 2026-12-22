@@ -336,3 +336,16 @@ fn german_puts_words_together() {
     assert_eq!(e.correct("mode hauptstadt").text, "mode hauptstadt");
     assert_eq!(e.correct("modehauptstadt").text, "mode hauptstadt");
 }
+
+#[test]
+fn words_of_your_own() {
+    let mut c = corrector();
+    let fix = |c: &Corrector, t: &str| c.correct(t, "en", "us", &[]).unwrap().text;
+    assert_ne!(fix(&c, "hello Zhamna"), "hello Zhanna");
+    c.add_words("en", &["Zhanna", "cat"]).unwrap();
+    assert_eq!(fix(&c, "hello Zhamna"), "hello Zhanna");
+    assert_eq!(fix(&c, "the cst"), "the cat");
+    assert!(c.add_words("en", &["two words"]).is_err());
+    assert!(c.add_words("en", &[""]).is_err());
+    assert!(c.add_words("xx", &["word"]).is_err());
+}

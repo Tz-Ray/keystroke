@@ -116,6 +116,12 @@ impl Keystroke {
         self.corrector.add_model(bytes).map_err(bad)
     }
 
+    /// Makes words known that the typist uses: names, jargon, slang.
+    #[wasm_bindgen(js_name = addWords)]
+    pub fn add_words(&mut self, lang: &str, words: Vec<String>) -> Js<()> {
+        self.corrector.add_words(lang, &words).map_err(bad)
+    }
+
     /// Builds what corrections in this language on this layout need, which
     /// would otherwise make the first one slow.
     pub fn prepare(&self, lang: &str, layout: &str) -> Js<()> {

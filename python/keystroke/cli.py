@@ -3,6 +3,7 @@
 import argparse
 import os
 import sys
+from pathlib import Path
 from typing import Optional
 
 from . import __version__
@@ -34,6 +35,10 @@ def _parser() -> argparse.ArgumentParser:
         type=_pair,
         metavar="LANG[:LAYOUT]",
         help="another language the text may have been meant in; can be repeated",
+    )
+
+    typing.add_argument(
+        "--words", type=Path, metavar="FILE", help="your own words, one on each line"
     )
 
     fix = commands.add_parser("fix", parents=[typing], help="correct text")
@@ -80,9 +85,15 @@ def _table(rows: list[tuple[str, ...]]) -> None:
         print("  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip())
 
 
+def _corrector(args: argparse.Namespace) -> Corrector:
+    lines = args.words.read_text("utf-8-sig").splitlines() if args.words else []
+    words = [w.strip() for w in lines if w.strip()]
+    return Corrector(args.lang, layout=args.layout, also=args.also, words=words)
+
+
 def _run(args: argparse.Namespace) -> None:
     if args.command == "fix":
-        c = Corrector(args.lang, layout=args.layout, also=args.also)
+        c = _corrector(args)
         if args.text:
             print(c.correct(" ".join(args.text)).text)
         else:
@@ -90,7 +101,7 @@ def _run(args: argparse.Namespace) -> None:
                 end = "\n" if line.endswith("\n") else ""
                 print(c.correct(line.rstrip("\r\n")).text, end=end, flush=True)
     elif args.command == "suggest":
-        c = Corrector(args.lang, layout=args.layout, also=args.also)
+        c = _corrector(args)
         for s in c.suggest(args.word, left=args.left, right=args.right, count=args.count):
             print(f"{100 * s.probability:5.1f}%  {s.text}")
     elif args.command == "download":

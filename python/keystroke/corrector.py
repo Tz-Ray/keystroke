@@ -107,7 +107,8 @@ class Corrector:
     `layout` defaults to the usual one for the language. `also` lists what else
     the person types, as language codes or (language, layout) pairs: text typed
     with the wrong layout switched on is then recognised. `options` overrides
-    some of `default_options()`; nested ones may be given in part.
+    some of `default_options()`; nested ones may be given in part. `words` are
+    names, jargon and the like that the person uses, written as usual.
 
     A corrector can be shared between threads.
     """
@@ -118,8 +119,9 @@ class Corrector:
         layout: Optional[str] = None,
         also: Also = (),
         options: Optional[Mapping[str, Any]] = None,
+        words: Iterable[str] = (),
     ) -> None:
-        self._start(lang, layout, also, options, {})
+        self._start(lang, layout, also, options, words, {})
 
     @classmethod
     def from_counts(
@@ -129,11 +131,13 @@ class Corrector:
         layout: Optional[str] = None,
         also: Also = (),
         options: Optional[Mapping[str, Any]] = None,
+        words: Iterable[str] = (),
     ) -> "Corrector":
         """A corrector for your own word list: `{"character": 60, "cat": 50}`.
         It knows how common each word is, but nothing about context."""
         self = cls.__new__(cls)
-        self._start(lang, layout, also, options, {lang: model_from_counts(lang, counts)})
+        models = {lang: model_from_counts(lang, counts)}
+        self._start(lang, layout, also, options, words, models)
         return self
 
     def _start(
@@ -142,6 +146,7 @@ class Corrector:
         layout: Optional[str],
         also: Also,
         options: Optional[Mapping[str, Any]],
+        words: Iterable[str],
         models: dict[str, bytes],
     ) -> None:
         self.lang = lang
@@ -153,9 +158,11 @@ class Corrector:
         for code in dict.fromkeys([lang, *(p[0] for p in self.also)]):
             if code not in models:
                 models[code] = find_model(code).read_bytes()
-        merged = _merge(default_options(), options or {})
+        if isinstance(words, str):
+            raise TypeError("words takes a list of words, not one text")
+        merged = json.dumps(_merge(default_options(), options or {}))
         self._engine = _core.Engine(
-            self.lang, self.layout, self.also, list(models.values()), json.dumps(merged)
+            self.lang, self.layout, self.also, list(models.values()), merged, list(words)
         )
 
     def __repr__(self) -> str:

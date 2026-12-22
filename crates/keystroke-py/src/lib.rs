@@ -79,7 +79,8 @@ struct Engine {
 
 #[pymethods]
 impl Engine {
-    /// `options` is JSON, `models` the contents of model files.
+    /// `options` is JSON, `models` the contents of model files, `words` what the
+    /// typist's own language lacks.
     #[new]
     fn new(
         py: Python<'_>,
@@ -88,6 +89,7 @@ impl Engine {
         also: Vec<(String, String)>,
         models: Vec<Vec<u8>>,
         options: &str,
+        words: Vec<String>,
     ) -> PyResult<Self> {
         let options: Options = serde_json::from_str(options).map_err(bad)?;
         py.detach(|| {
@@ -99,6 +101,9 @@ impl Engine {
             }
             for m in &models {
                 corrector.add_model(m).map_err(bad)?;
+            }
+            if !words.is_empty() {
+                corrector.add_words(&lang, &words).map_err(bad)?;
             }
             // Build everything now, so that the first correction is not slow.
             corrector.engine(&lang, &layout).map_err(bad)?;

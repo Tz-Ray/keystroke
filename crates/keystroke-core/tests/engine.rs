@@ -223,3 +223,27 @@ fn unknown_language_is_an_error() {
     assert!(corrector().correct("x", "xx", "us", &[]).is_err());
     assert!(corrector().correct("x", "en", "nope", &[]).is_err());
 }
+
+#[test]
+fn long_and_repetitive_text_is_read_as_it_stands() {
+    let c = corrector();
+    let ru = [("ru".to_string(), "ru".to_string())];
+    let typed = "teh cat is there becuase the people were there. ";
+    let meant = "the cat is there because the people were there. ";
+    for times in [1, 4, 12, 40] {
+        let o = c.correct(&typed.repeat(times), "en", "us", &ru).unwrap();
+        assert_eq!(o.reading, Reading::Direct, "{times} times");
+        assert_eq!(o.text, meant.repeat(times), "{times} times");
+    }
+}
+
+#[test]
+fn a_name_that_comes_back_is_probably_right() {
+    let e = engine("en", "us", &ENGLISH);
+    assert_eq!(
+        e.correct("the cat Hrllo is there").text,
+        "the cat Hello is there"
+    );
+    let text = "the cat Hrllo is there. a cat Hrllo is a cat. this Hrllo is a character.";
+    assert_eq!(e.correct(text).text, text);
+}

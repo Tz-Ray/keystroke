@@ -35,7 +35,7 @@ pub struct Options {
     pub unknown: f32,
     /// Cost of `'s` on a word that is rarely seen with it.
     pub possessive: f32,
-    /// What every repetition of an unknown word takes off its cost.
+    /// What every repetition of an unknown name takes off its cost.
     pub repeated: f32,
     /// Cost per letter of a word with digits in it.
     pub mixed: f32,
@@ -399,11 +399,17 @@ impl Engine {
         let odd = |c: char| matches!(c, ';' | '[' | ']' | '\\' | '/' | '=' | '\'' | '`' | '-');
         for (i, c) in chunks.iter().enumerate() {
             let mut arcs = vec![self.literal(c, i + 1)];
-            // Nobody makes the same slip every time: a repeated word is meant.
-            if c.kind == Kind::Word && !self.is_known(c) {
-                let same = chunks.iter().filter(|d| d.core == c.core).count();
-                let most = self.options.lm_weight * self.model.chars.cost(&c.core);
-                arcs[0].fixed -= (self.options.repeated * (same - 1) as f32).min(most);
+            // An unknown name that keeps coming back is probably right. Only
+            // names: people do repeat `teh`.
+            if matches!(c.shape, Shape::Name | Shape::First) && !self.is_known(c) {
+                let same = chunks
+                    .iter()
+                    .filter(|d| d.core == c.core && d.shape == Shape::Name);
+                let again = same
+                    .count()
+                    .saturating_sub(usize::from(c.shape == Shape::Name));
+                let most = 0.5 * self.options.lm_weight * self.model.chars.cost(&c.core);
+                arcs[0].fixed -= (self.options.repeated * again as f32).min(most);
             }
             if matches!(c.kind, Kind::Word | Kind::Mixed) {
                 let one = (i, i + 1);
@@ -671,6 +677,16 @@ impl Engine {
             }
         }
         out
+    }
+
+    /// The share of words that the vocabulary does not have.
+    pub fn unknown_share(&self, input: &str) -> f32 {
+        let chunks = self.rules.chunks(input);
+        let words = chunks
+            .iter()
+            .filter(|c| matches!(c.kind, Kind::Word | Kind::Mixed))
+            .count();
+        self.unknown_words(input) as f32 / words.max(1) as f32
     }
 
     /// How many words of the text the vocabulary does not have.

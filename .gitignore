@@ -3,6 +3,7 @@
 /bench/data/
 /bench/cache/
 /dist/
+/models/
 .venv/
 __pycache__/
 *.py[cod]

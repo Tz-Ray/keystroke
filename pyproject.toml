@@ -6,7 +6,7 @@ build-backend = "maturin"
 name = "keystroke-autocorrect"
 description = "Autocorrect that thinks in key presses: aware of the keyboard layout and of the sentence"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE", "data/layouts/LICENSE-xkeyboard-config"]
 keywords = ["autocorrect", "spelling", "typo", "keyboard", "layout", "nlp"]

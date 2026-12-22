@@ -191,7 +191,7 @@ fn attempt(model: &Path, layout: &str, text: Option<&str>) -> Res<()> {
             c.text, c.typing, c.cost, c.literal_cost
         )?;
         if text.is_some() {
-            for s in engine.suggest(line, "", "", 5) {
+            for s in engine.suggest(line, "", "", 5, None) {
                 writeln!(out, "    {:.3}  {}", s.probability, s.text)?;
             }
         }

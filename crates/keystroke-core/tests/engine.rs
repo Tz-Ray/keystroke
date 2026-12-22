@@ -49,7 +49,7 @@ const ENGLISH: [(&str, f32); 20] = [
 #[test]
 fn the_example_that_started_it() {
     let e = engine("en", "us", &ENGLISH);
-    assert_eq!(e.suggest("vhatixyrt", "", "", 3)[0].text, "character");
+    assert_eq!(e.suggest("vhatixyrt", "", "", 3, None)[0].text, "character");
     assert_eq!(e.correct("the main vhatixyrt").text, "the main character");
 }
 
@@ -102,13 +102,13 @@ fn the_layout_decides() {
     // `qnd` is a slip for `and` on AZERTY, where q sits below a.
     let words = [("and", 100.0), ("end", 100.0), ("the", 100.0)];
     assert_eq!(
-        engine("en", "fr", &words).suggest("qnd", "", "", 1)[0].text,
+        engine("en", "fr", &words).suggest("qnd", "", "", 1, None)[0].text,
         "and"
     );
     // On QWERTZ `y` and `z` trade places.
     let words = [("zeit", 100.0), ("weit", 100.0)];
     assert_eq!(
-        engine("de", "de", &words).suggest("teit", "", "", 1)[0].text,
+        engine("de", "de", &words).suggest("teit", "", "", 1, None)[0].text,
         "zeit"
     );
 }
@@ -246,4 +246,35 @@ fn a_name_that_comes_back_is_probably_right() {
     );
     let text = "the cat Hrllo is there. a cat Hrllo is a cat. this Hrllo is a character.";
     assert_eq!(e.correct(text).text, text);
+}
+
+#[test]
+fn words_in_another_script_are_left_alone() {
+    let e = engine("en", "us", &ENGLISH);
+    assert_eq!(e.correct("привет, teh cat").text, "привет, the cat");
+    assert_eq!(e.correct("the Иван there").text, "the Иван there");
+}
+
+#[test]
+fn the_chosen_word_tops_its_own_suggestions() {
+    let e = engine("en", "us", &ENGLISH);
+    for text in [
+        "the main vhatixyrt is there",
+        "hrllo wprld",
+        "teh peopke wete here",
+        "this os a cst",
+        "wherr is yhe chspter",
+    ] {
+        let c = e.correct(text);
+        assert!(!c.changes.is_empty());
+        for x in &c.changes {
+            let (left, right) = (&text[..x.start], &text[x.end..]);
+            // The neighbours as corrected, which is how the page shows them.
+            let left = e.correct(left).text;
+            let s = e.suggest(&x.from, &left, right, 5, Some(&c.typing));
+            assert_eq!(s[0].text, x.to, "{text}: {s:?}");
+            let total: f32 = s.iter().map(|s| s.probability).sum();
+            assert!(total <= 1.001);
+        }
+    }
 }

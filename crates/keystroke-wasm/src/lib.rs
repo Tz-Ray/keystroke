@@ -44,6 +44,9 @@ struct Question {
     /// The layout the typist had in mind.
     layout: String,
     reading: RawReading,
+    /// How `correct` said the line was typed.
+    #[serde(default)]
+    typing: Option<String>,
     count: usize,
 }
 
@@ -158,7 +161,15 @@ impl Keystroke {
         let word = word.as_deref().unwrap_or(&q.typed);
         let alternatives = self
             .corrector
-            .suggest(word, &q.lang, &q.layout, &q.left, &q.right, q.count)
+            .suggest(
+                word,
+                &q.lang,
+                &q.layout,
+                &q.left,
+                &q.right,
+                q.count,
+                q.typing.as_deref(),
+            )
             .map_err(bad)?;
         json(&Answer {
             steps,

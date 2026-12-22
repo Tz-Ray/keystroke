@@ -75,6 +75,19 @@ def test_suggest(english):
     assert english.suggest("cat", count=0) == []
 
 
+def test_the_word_that_correct_chose_tops_its_suggestions(english):
+    text = "this is the main vhatixyrt"
+    r = english.correct(text)
+    (change,) = r.changes
+    left = text[: change.start]
+    found = english.suggest(change.before, left=left, typing=r.typing)
+    assert found[0].text == change.after == "character"
+
+
+def test_words_in_another_script_stay(english):
+    assert english.correct("привет, tje cat").text == "привет, the cat"
+
+
 def test_usual_capitals_come_back(english):
     assert english.suggest("Lpndon", count=1)[0].text == "London"
 

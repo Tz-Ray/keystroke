@@ -131,8 +131,11 @@ impl Corrector {
         left: &str,
         right: &str,
         count: usize,
+        typing: Option<&str>,
     ) -> Result<Vec<Suggestion>> {
-        Ok(self.engine(lang, layout)?.suggest(word, left, right, count))
+        Ok(self
+            .engine(lang, layout)?
+            .suggest(word, left, right, count, typing))
     }
 
     /// Corrects text typed in `lang` on `layout`. `others` are (language,

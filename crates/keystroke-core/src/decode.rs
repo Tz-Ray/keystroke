@@ -299,7 +299,8 @@ impl Engine {
         let o = &self.options;
         let typed = self.rules.normal(&input[start..end]);
         let got = self.strokes_of(&typed);
-        if got.is_empty() || got.len() > 48 {
+        // A word in another script was not typed on this layout: hands off.
+        if got.is_empty() || got.len() > 48 || got.contains(&FOREIGN) {
             return;
         }
         let presses = self.channel.typed(&got);
@@ -623,41 +624,130 @@ impl Engine {
         }
     }
 
-    /// The likeliest meanings of one word between `left` and `right`.
-    pub fn suggest(&self, word: &str, left: &str, right: &str, count: usize) -> Vec<Suggestion> {
-        let chunks = [self.rules.whole(word)];
-        let arcs = self.lattice(word, &chunks);
+    /// The likeliest meanings of `word`, which stands between `left` and
+    /// `right`. With `typing`, the name of the way of typing that
+    /// [`Engine::correct`] settled on, the sentence is taken as finished and
+    /// the word that `correct` chose comes first.
+    pub fn suggest(
+        &self,
+        word: &str,
+        left: &str,
+        right: &str,
+        count: usize,
+        typing: Option<&str>,
+    ) -> Vec<Suggestion> {
         let lm = &self.model.lm;
-        let ids = |t: &str| -> Vec<WordId> {
-            self.rules
-                .chunks(t)
-                .iter()
-                .flat_map(|c| self.read(c).0)
-                .collect()
+        let o = &self.options;
+        let space = |a: &str, b: &str| {
+            let apart = a.is_empty()
+                || a.ends_with(char::is_whitespace)
+                || b.starts_with(char::is_whitespace);
+            if apart {
+                ""
+            } else {
+                " "
+            }
         };
-        let mut before = lm.start(BOS);
-        for w in ids(left) {
-            before = lm.step(before, w).1;
+        let start = left.len() + space(left, word).len();
+        let end = start + word.len();
+        let next = if right.is_empty() || right.starts_with(|c: char| !text::is_letter(c)) {
+            ""
+        } else {
+            " "
+        };
+        let input = format!("{left}{}{word}{next}{right}", space(left, word));
+        let mut chunks = self.rules.chunks(&input);
+        let mut i = chunks.iter().take_while(|c| c.end <= start).count();
+        let mut j = chunks.iter().take_while(|c| c.start < end).count();
+        if i >= j || chunks[i].start < start || chunks[j - 1].end > end {
+            // Not a word by the rules of the language: take it whole.
+            let mut whole = self.rules.whole(word);
+            (whole.start, whole.end) = (start, end);
+            let after = chunks
+                .iter()
+                .filter(|c| c.start >= end)
+                .cloned()
+                .collect::<Vec<_>>();
+            chunks.retain(|c| c.end <= start);
+            (i, j) = (chunks.len(), chunks.len() + 1);
+            chunks.push(whole);
+            chunks.extend(after);
         }
-        let after: Vec<WordId> = ids(right).into_iter().take(2).collect();
+        let known = chunks[i..j]
+            .iter()
+            .all(|c| c.kind == Kind::Word && self.is_known(c));
+        let hard = self.channel.regimes.len() - 1;
+        let mut arcs = vec![];
+        let mut literal = self.literal(&chunks[i], j);
+        for c in &chunks[i + 1..j] {
+            let more = self.literal(c, j);
+            literal.fixed += more.fixed;
+            literal.words.extend(more.words);
+            literal
+                .typing
+                .iter_mut()
+                .zip(more.typing)
+                .for_each(|(a, b)| *a += b);
+        }
+        arcs.push(literal);
+        self.candidates(
+            &input,
+            &chunks,
+            (i, j),
+            (start, end),
+            hard.saturating_sub(1),
+            &mut arcs,
+        );
+        if !known {
+            let mut more = vec![];
+            self.candidates(&input, &chunks, (i, j), (start, end), hard, &mut more);
+            more.retain(|m| !arcs.iter().any(|a| a.text == m.text));
+            arcs.append(&mut more);
+        }
+
+        let mut before = lm.start(BOS);
+        for c in &chunks[..i] {
+            for w in self.read(c).0 {
+                before = lm.step(before, w).1;
+            }
+            if c.ends_sentence {
+                before = lm.start(BOS);
+            }
+        }
+        // A trigram model sees two words ahead.
+        let mut after: Vec<WordId> = vec![];
+        let mut open = !chunks[j - 1].ends_sentence;
+        for c in &chunks[j..] {
+            if !open || after.len() >= 2 {
+                break;
+            }
+            after.extend(self.read(c).0);
+            open = !c.ends_sentence;
+        }
+        if after.len() < 2 && (!open || typing.is_some()) {
+            after.push(EOS);
+        }
+        after.truncate(2);
+
         let mut scored: Vec<(f32, String)> = vec![];
-        for a in &arcs[0] {
+        for a in &arcs {
             let mut state = before;
             let mut cost = a.fixed;
             for &w in a.words.iter().chain(&after) {
                 let (c, s) = lm.step(state, w);
-                cost += self.options.lm_weight * c;
+                cost += o.lm_weight * c;
                 state = s;
             }
-            let regimes = self.options.params.regimes.iter().zip(&a.typing);
-            let p: f32 = regimes
-                .map(|(r, t)| (-(cost + t + r.prior) as f64).exp() as f32)
-                .sum();
+            let ways = o.params.regimes.iter().zip(&a.typing);
+            let ways = ways.filter(|(r, _)| typing.map_or(true, |t| t == r.name));
+            let ways: Vec<f32> = ways.map(|(r, t)| cost + t + r.prior).collect();
+            let least = ways.iter().copied().fold(f32::INFINITY, f32::min);
+            let cost = least - ways.iter().map(|c| (least - c).exp()).sum::<f32>().ln();
             let text = match &a.text {
                 Some(t) => self.rules.match_case(word, t, &a.words, &self.model),
                 None => word.to_owned(),
             };
-            scored.push((if p > 0.0 { -p.ln() } else { cost + 100.0 }, text));
+            scored.push((cost, text));
         }
         scored.sort_by(|a, b| a.0.total_cmp(&b.0));
         let Some(top) = scored.first().map(|s| s.0) else {
@@ -666,16 +756,13 @@ impl Engine {
         let total: f32 = scored.iter().map(|s| (top - s.0).exp()).sum();
         let mut out: Vec<Suggestion> = vec![];
         for (c, text) in scored {
-            if !out.iter().any(|s| s.text == text) {
-                out.push(Suggestion {
-                    text,
-                    probability: (top - c).exp() / total,
-                });
-            }
-            if out.len() == count {
-                break;
+            let probability = (top - c).exp() / total;
+            match out.iter_mut().find(|s| s.text == text) {
+                Some(s) => s.probability += probability,
+                None => out.push(Suggestion { text, probability }),
             }
         }
+        out.truncate(count);
         out
     }
 

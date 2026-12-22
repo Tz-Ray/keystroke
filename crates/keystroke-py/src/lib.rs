@@ -164,11 +164,12 @@ impl Engine {
         left: &str,
         right: &str,
         count: usize,
+        typing: Option<&str>,
     ) -> PyResult<Vec<(String, f32)>> {
         py.detach(|| {
             let found = self
                 .corrector
-                .suggest(word, &self.lang, &self.layout, left, right, count)
+                .suggest(word, &self.lang, &self.layout, left, right, count, typing)
                 .map_err(bad)?;
             Ok(found.into_iter().map(|s| (s.text, s.probability)).collect())
         })

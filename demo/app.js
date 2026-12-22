@@ -312,6 +312,7 @@ async function select(i) {
     lang: line.lang,
     layout: line.layout,
     reading: line.reading,
+    typing: line.typing,
     count: 5,
   });
   const active = line.reading.kind === "wrong_layout" ? line.reading.active : null;

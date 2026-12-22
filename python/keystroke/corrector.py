@@ -176,13 +176,19 @@ class Corrector:
         return [_correction(o) for o in self._engine.correct_many(list(texts), threads)]
 
     def suggest(
-        self, word: str, left: str = "", right: str = "", count: int = 5
+        self,
+        word: str,
+        left: str = "",
+        right: str = "",
+        count: int = 5,
+        typing: Optional[str] = None,
     ) -> list[Suggestion]:
         """What one word may have been meant as, likeliest first, between the
-        text to its `left` and to its `right`."""
+        text to its `left` and to its `right`. With the `typing` that
+        `correct()` reported for the text, its choice comes first."""
         if count < 1:
             return []
-        return [Suggestion(*s) for s in self._engine.suggest(word, left, right, count)]
+        return [Suggestion(*s) for s in self._engine.suggest(word, left, right, count, typing)]
 
 
 def _correction(raw: Sequence[Any]) -> Correction:

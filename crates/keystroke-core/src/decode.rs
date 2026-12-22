@@ -276,7 +276,12 @@ impl Engine {
             ';' | '/' => 4.0,
             _ => 6.0,
         };
-        self.options.punctuation * gap.chars().map(cost).sum::<f32>()
+        // A comma or a stop belongs to the word before it, not the one after.
+        let stop = |c: char| matches!(c, ',' | '.' | ';' | ':');
+        let marks = gap.trim_start();
+        let misplaced = marks.len() < gap.len() && !marks.is_empty() && marks.chars().all(stop);
+        let extra = if misplaced { 4.0 } else { 0.0 };
+        self.options.punctuation * (gap.chars().map(cost).sum::<f32>() + extra)
     }
 
     /// Everything that `input[start..end]`, which covers chunks `i..j`, could
@@ -316,12 +321,15 @@ impl Engine {
                 .search(&self.channel, &got, |w| self.word_cost(w), &search, scratch)
         });
         // Punctuation that turns out to be letters no longer costs anything.
-        let mut absorbed = input[start..chunks[i].start].to_owned();
+        let before = if i > 0 { chunks[i - 1].end } else { 0 };
+        let after = chunks.get(j).map_or(input.len(), |c| c.start);
+        let mut absorbed = self.punctuation(&input[before..chunks[i].start])
+            - self.punctuation(&input[before..start])
+            + self.punctuation(&input[chunks[j - 1].end..after])
+            - self.punctuation(&input[end..after]);
         for pair in chunks[i..j].windows(2) {
-            absorbed.push_str(&input[pair[0].end..pair[1].start]);
+            absorbed += self.punctuation(&input[pair[0].end..pair[1].start]);
         }
-        absorbed.push_str(&input[chunks[j - 1].end..end]);
-        let absorbed = self.punctuation(&absorbed);
         let known = chunks[i..j].iter().all(|c| self.is_known(c));
         let shy = |c: &Chunk| match c.shape {
             Shape::Plain => 0.0,
@@ -412,7 +420,9 @@ impl Engine {
                 // Only a mark with nothing but space beyond it: `wil; go`.
                 let edge = |beyond: Option<char>| beyond.map_or(true, char::is_whitespace);
                 let mut left = input[..c.start].chars().rev();
-                let before = mark(left.next()).filter(|_| edge(left.next()));
+                // No comma or stop starts a word, so there it may always be a slip.
+                let before = left.next().filter(|&k| odd(k) || matches!(k, ',' | '.'));
+                let before = before.filter(|_| edge(left.next()));
                 let mut right = input[c.end..].chars();
                 let after = mark(right.next()).filter(|_| edge(right.next()));
                 let from = c.start - before.map_or(0, char::len_utf8);
@@ -452,7 +462,7 @@ impl Engine {
         &self,
         chunks: &[Chunk],
         arcs: &[Vec<Arc_>],
-        gaps: &[f32],
+        (first_gap, gaps): (f32, &[f32]),
         regime: usize,
     ) -> (f32, Vec<(usize, usize)>) {
         let o = &self.options;
@@ -461,7 +471,7 @@ impl Engine {
         let mut all: Vec<Hyp> = vec![];
         let mut at: Vec<Vec<u32>> = vec![vec![]; n + 1];
         all.push(Hyp {
-            cost: 0.0,
+            cost: first_gap,
             state: lm.start(BOS),
             back: u32::MAX,
             arc: 0,
@@ -549,9 +559,13 @@ impl Engine {
             .enumerate()
             .map(|(i, c)| self.punctuation(&input[c.end..next(i)]))
             .collect();
+        let first = chunks
+            .first()
+            .map_or(0.0, |c| self.punctuation(&input[..c.start]));
+        let gaps = (first, &gaps[..]);
         let mut best = (f32::INFINITY, vec![], 0);
         for (r, regime) in self.options.params.regimes.iter().enumerate() {
-            let (cost, path) = self.best_path(&chunks, &arcs, &gaps, r);
+            let (cost, path) = self.best_path(&chunks, &arcs, gaps, r);
             if cost + regime.prior < best.0 {
                 best = (cost + regime.prior, path, r);
             }
@@ -561,7 +575,7 @@ impl Engine {
             .enumerate()
             .map(|(i, c)| vec![self.literal(c, i + 1)])
             .collect();
-        let literal_cost = self.best_path(&chunks, &only_literal, &gaps, 0).0
+        let literal_cost = self.best_path(&chunks, &only_literal, gaps, 0).0
             + self.options.params.regimes[0].prior;
 
         let mut text = String::with_capacity(input.len() + 8);

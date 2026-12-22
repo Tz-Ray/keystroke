@@ -16,20 +16,55 @@ fingers were most likely aiming for:
 Text is converted to physical keys before anything else happens, so the same
 engine serves every layout and every script that is typed on keys.
 
-## Hidden typing conditions
+## What the engine weighs
 
-A typing error depends on how somebody is typing at that moment. The engine
-scores a small set of hidden conditions and lets the evidence choose:
+**How the presses came about.** For every press the engine knows how likely
+each other key was the target. That depends on the distance between the keys,
+on whether they mirror each other on the other hand, and on whether they sound
+alike. On top come presses that are missing, extra, doubled or swapped, and
+spaces in the wrong place. How likely all this is depends on how somebody is
+typing, so there are five ways of typing: *careful*, *hasty*, *sloppy*, *wild*
+and *by ear* (steady fingers, shaky spelling). Each text is scored under all
+five and the evidence decides.
 
-- **sloppiness**: how far presses scatter around the intended key;
-- **hand shift**: one or both hands resting a column off (`yjod od` for
-  `this is`);
-- **active layout**: the right keys with the wrong layout switched on
-  (`ghbdtn` for `привет`).
+**How people misspell.** Some slips are in the head, not in the fingers:
+`definately`, `recieve`. Each language model carries rewrites with a price,
+such as `ie` for `ei`. They are learned from misspellings mined from web
+text and, for English, from a pronouncing dictionary.
 
-"No error at all" is always one of the hypotheses, scored by the same rule.
-Unknown words get their probability from a character model, so names and
-jargon can win against a "correction".
+**What makes sense.** A trigram model scores the sentence. Unknown words get
+their cost from a character model, so names and jargon can win against a
+"correction". German, Dutch, Swedish and other languages that write compounds
+as one word may put known words together (`Schreibmethoden`).
+
+**That nothing is wrong.** The text as typed is always one of the readings.
+Changing a word costs something by itself, more if the word exists, and a good
+deal more if it looks like a name or an acronym.
+
+**Rarer accidents.** If much of the text makes no sense as it stands, two more
+readings are tried: one or both hands rested a key too far to the side
+(`yjod od` for `this is`), or the wrong layout was switched on (`ghbdtn` for
+`привет`). The second needs to know which other layouts the person uses.
+
+## The search
+
+The vocabulary is a trie over key presses, not letters. For every typed word,
+and for pairs of neighbours in case a space went astray, a beam search walks
+the trie and the presses side by side. A path may finish one word and start
+the next without a space having been typed. Words that make no sense as they
+stand get a wider search.
+
+The candidates are then scored exactly and form a lattice over the sentence.
+A second search finds the best path through it with the trigram model, once for
+every way of typing.
+
+## Where the numbers come from
+
+The settings in `Options` and `Params` were tuned on *practice text*: held-out
+web sentences, mistyped by simulated hands (`bench/synth.py`) or given mined
+misspellings (`tools/practice.py`). The benchmark sets of real typos took no
+part in that. Most of them have licences that forbid it or leave it unclear,
+and a score on data that a system was tuned on says little anyway.
 
 ## Parts
 
@@ -91,7 +126,10 @@ from plain keys (Korean, Vietnamese) use `"compose": "hangul"` or
 {"id": "...", "lang": "en", "layout": "us", "text": "typed text", "target": "intended text", "source": "..."}
 ```
 
-`split` is `dev` or `test`. Tuning reads `dev` only. A set of single words
+Sets typed with the wrong layout switched on name it in `active`.
+
+`split` is `dev` or `test`. Work on the engine looks at `dev` only; `test` is
+for the final evaluation. A set of single words
 has one word in `text`. Clean sets (`text == target`) measure false alarms.
 
 ### Correctors, as the harness sees them

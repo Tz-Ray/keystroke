@@ -363,7 +363,7 @@ mod tests {
             let (want, got) = (engine.layout.strokes(meant), engine.layout.strokes(typed));
             for (r, t) in ch.regimes.iter().enumerate() {
                 let (cost, steps) = align(ch, t, &want, &got);
-                assert!((cost - ch.cost(r, &want, &ch.typed(&got))).abs() < 1e-3);
+                assert!((cost - ch.costs(&want, &ch.typed(&got))[r]).abs() < 1e-3);
                 assert!((cost - steps.iter().map(|s| s.cost).sum::<f32>()).abs() < 1e-3);
                 assert_eq!(
                     steps.iter().filter_map(|s| s.want).collect::<Vec<_>>(),

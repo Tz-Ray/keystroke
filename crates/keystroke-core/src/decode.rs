@@ -64,7 +64,7 @@ impl Default for Options {
             caution_name: 2.5,
             caution_coined: 7.0,
             lazy: 1.5,
-            untrusted: 1.0,
+            untrusted: 3.0,
             unknown: 0.0,
             possessive: 4.0,
             repeated: 5.0,
@@ -328,7 +328,8 @@ impl Engine {
         }
         let presses = self.channel.typed(&got);
         let known = chunks[i..j].iter().all(|c| self.is_known(c));
-        let (beam, width, keep) = if known {
+        // Pairs gain next to nothing from a wide search and cost the most.
+        let (beam, width, keep) = if known || j - i > 1 {
             (o.beam, o.width, o.keep)
         } else {
             (o.wide_beam, o.wide_width, o.wide_keep)
@@ -405,9 +406,7 @@ impl Engine {
                 continue;
             }
             fixed += shy + o.caution + if known { o.caution_known } else { 0.0 };
-            let typing = (0..self.channel.regimes.len())
-                .map(|r| self.channel.cost(r, &want, &presses))
-                .collect();
+            let typing = self.channel.costs(&want, &presses);
             let words = f.words.iter().map(|w| w & !LAZY).collect();
             out.push(Arc_ {
                 to: j,

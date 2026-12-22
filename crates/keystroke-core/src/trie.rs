@@ -3,7 +3,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::channel::{Channel, Rewrite, MAX_GOT};
-use crate::layout::{Stroke, FOREIGN};
+use crate::layout::{key_of, Stroke, FOREIGN};
 use crate::lm::WordId;
 
 /// Nodes in breadth-first order, so the children of a node are neighbours.
@@ -213,11 +213,44 @@ impl Layer {
         self.best = f32::INFINITY;
     }
 
-    /// Adds to a layer still ahead.
+    /// Adds to a layer still ahead, twins and all.
     #[inline]
     fn push(&mut self, p: Partial, width: f32) {
-        self.add(p, self.best + width);
-        self.best = self.best.min(p.rank);
+        if p.rank <= self.best + width {
+            self.items.push(p);
+            self.best = self.best.min(p.rank);
+        }
+    }
+
+    /// Keeps the `beam` best and one of every set of twins. Nothing worse than
+    /// what is returned may join the layer later.
+    fn settle(&mut self, beam: usize, width: f32) -> f32 {
+        let mut limit = self.best + width;
+        self.items.retain(|p| p.rank <= limit);
+        // Few have more than two twins that are any good.
+        if self.items.len() > 3 * beam {
+            let order = |a: &Partial, b: &Partial| a.rank.total_cmp(&b.rank);
+            self.items.select_nth_unstable_by(3 * beam, order);
+            self.items.truncate(3 * beam);
+        }
+        self.items
+            .sort_unstable_by(|a, b| a.rank.total_cmp(&b.rank));
+        self.at.clear();
+        let mut kept = 0;
+        for k in 0..self.items.len() {
+            let p = self.items[k];
+            if let std::collections::hash_map::Entry::Vacant(e) = self.at.entry(p.key()) {
+                if kept == beam {
+                    limit = limit.min(p.rank);
+                    break;
+                }
+                e.insert(kept as u32);
+                self.items[kept] = p;
+                kept += 1;
+            }
+        }
+        self.items.truncate(kept);
+        limit
     }
 
     #[inline]
@@ -315,18 +348,7 @@ impl Trie {
         scratch.layers[0].push(new(0, (0, 0), 0.0), o.width);
         for i in 0..=n {
             let mut here = std::mem::take(&mut scratch.layers[i % RING]);
-            // Nothing worse than the last partial word kept may join this layer.
-            let mut limit = here.best + o.width;
-            if here.items.len() > o.beam {
-                here.items
-                    .select_nth_unstable_by(o.beam, |a, b| a.rank.total_cmp(&b.rank));
-                limit = limit.min(here.items[o.beam].rank);
-                here.items.truncate(o.beam);
-                here.at.clear();
-                for (k, p) in here.items.iter().enumerate() {
-                    here.at.insert(p.key(), k as u32);
-                }
-            }
+            let limit = here.settle(o.beam, o.width);
             let habits: Vec<&Rewrite> = channel.rewrites(got, i).collect();
             // Skipped keys stay at the same press, so the list grows as we go.
             let mut k = 0;
@@ -338,11 +360,13 @@ impl Trie {
                 }
                 let inside = p.node != 0 && Some(p.node) != self.endings;
                 let prev = inside.then(|| self.stroke[p.node as usize]);
+                let mut keys = 0u64;
                 for c in self.children(p.node) {
                     let s = self.stroke[c as usize];
                     if s == ENDING {
                         continue;
                     }
+                    keys |= 1 << key_of(s);
                     here.add(
                         new(c, (p.chain, p.done), p.cost + channel.del(t, prev, s)),
                         limit,
@@ -369,10 +393,10 @@ impl Trie {
                     let next = &mut scratch.layers[(i + h.got.len()) % RING];
                     // The rank can only get worse further down the trie.
                     let cost = channel.least_habit + h.cost;
-                    if p.rank + cost > next.best + o.width {
-                        break;
-                    }
-                    if h.at_start && inside {
+                    if keys >> key_of(h.want[0]) & 1 == 0
+                        || p.rank + cost > next.best + o.width
+                        || h.at_start && inside
+                    {
                         continue;
                     }
                     let path = h

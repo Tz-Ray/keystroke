@@ -20,6 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / "build" / "lm-work"
 CMUDICT = "https://raw.githubusercontent.com/cmusphinx/cmudict/master/"
 
+# Uses per million words that make a word common enough to trust.
+COMMON = 5
+
 NOTICE = """\
 This model contains word and n-gram statistics derived from:
 
@@ -54,6 +57,28 @@ def sounds(vocab, out):
     return f"\nIt also contains spelling statistics derived from the CMU Pronouncing Dictionary:\n\n{text}\n"
 
 
+def doubt(lm, work, out):
+    """Marks the words to be a little wary of: those that no dictionary has,
+    that are not written like a name and that are not common either. Many are
+    misspellings. Nothing is taken out, so they still count as words."""
+    known = set()
+    with open(work / "wide.tsv", encoding="utf-8") as f:
+        for line in f:
+            word, _, _, status = line.rstrip("\n").split("\t")
+            if status == "g":
+                known.add(word)
+    rows = [line.split("\t") for line in (lm / "vocab.tsv").read_text("utf-8").splitlines()]
+    common = COMMON * sum(int(r[1]) for r in rows) / 1e6
+    doubtful = 0
+    for r in rows:
+        word, count, written = r[0], int(r[1]), r[2]
+        if known and word not in known and written == word and count < common and not word.startswith("+"):
+            r[3] = "0"
+            doubtful += 1
+    out.write_text("".join("\t".join(r) + "\n" for r in rows), "utf-8")
+    print(f"{doubtful:,} of {len(rows):,} words are doubtful")
+
+
 def build(lang, binary, practice):
     lm, work = ROOT / "build" / "lm" / lang, WORK / lang
     out = ROOT / "build" / "model" / lang
@@ -85,9 +110,9 @@ def build(lang, binary, practice):
     (out / "habits.tsv").write_text("".join(f"{w}\t{g}\t{c:.3f}\n" for c, w, g in rows), "utf-8")
     (out / "notice.txt").write_text(notice, "utf-8")
     for name in ("vocab.tsv", "lm.arpa.gz"):
-        link = out / name
-        link.unlink(missing_ok=True)
-        link.symlink_to(lm / name)
+        (out / name).unlink(missing_ok=True)
+    (out / "lm.arpa.gz").symlink_to(lm / "lm.arpa.gz")
+    doubt(lm, work, out / "vocab.tsv")
     (ROOT / "models").mkdir(exist_ok=True)
     run(binary, "pack", lang, out, ROOT / "models" / f"{lang}.ksm")
 

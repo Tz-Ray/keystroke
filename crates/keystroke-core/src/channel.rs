@@ -269,53 +269,63 @@ impl Channel {
         Typed { got, habits }
     }
 
-    /// Cost of typing `got` when `want` was meant, under regime `r`: the
-    /// cheapest way to explain every press.
-    pub fn cost(&self, r: usize, want: &[Stroke], typed: &Typed) -> f32 {
+    /// Cost of typing `got` when `want` was meant, under every way of typing:
+    /// for each, the cheapest way to explain every press.
+    pub fn costs(&self, want: &[Stroke], typed: &Typed) -> Vec<f32> {
         let got = typed.got;
-        let t = &self.regimes[r];
+        let ways = self.regimes.len();
         let (n, m) = (want.len(), got.len());
-        let w = m + 1;
-        let mut d = vec![BIG; (n + 1) * w];
-        d[0] = 0.0;
+        let row = (m + 1) * ways;
+        // One cell for every way of typing, side by side.
+        let mut d = vec![BIG; (n + 1) * row];
+        d[..ways].fill(0.0);
         let edge =
             |i: usize| i == 0 || i >= n || want[i - 1] == self.space || want[i] == self.space;
         for i in 0..=n {
             for j in 0..=m {
-                let mut c = d[i * w + j];
+                let at = i * row + j * ways;
+                let (before, rest) = d.split_at_mut(at);
+                let (cell, _) = rest.split_at_mut(ways);
+                let mut offer = |back: usize, cost: &dyn Fn(&Tables) -> f32| {
+                    let from = &before[at - back..at - back + ways];
+                    for ((c, f), t) in cell.iter_mut().zip(from).zip(&self.regimes) {
+                        *c = c.min(f + cost(t));
+                    }
+                };
                 if i > 0 {
                     let prev = (i > 1).then(|| want[i - 2]);
-                    c = c.min(d[(i - 1) * w + j] + self.del(t, prev, want[i - 1]));
+                    offer(row, &|t| self.del(t, prev, want[i - 1]));
                 }
                 if j > 0 {
                     let prev = (i > 0).then(|| want[i - 1]);
                     let next = (i < n).then(|| want[i]);
-                    c = c.min(d[i * w + j - 1] + self.ins(t, prev, next, got[j - 1]));
+                    offer(ways, &|t| self.ins(t, prev, next, got[j - 1]));
                 }
                 if i > 0 && j > 0 {
-                    c = c.min(d[(i - 1) * w + j - 1] + self.sub(t, want[i - 1], got[j - 1]));
+                    offer(row + ways, &|t| self.sub(t, want[i - 1], got[j - 1]));
                 }
                 if i > 1 && j > 1 && want[i - 1] == got[j - 2] && want[i - 2] == got[j - 1] {
-                    c = c.min(d[(i - 2) * w + j - 2] + self.swap(t, want[i - 2], want[i - 1]));
+                    offer(2 * (row + ways), &|t| {
+                        self.swap(t, want[i - 2], want[i - 1])
+                    });
                 }
-                d[i * w + j] = c;
                 let Some(&next) = want.get(i) else { continue };
                 for h in typed.habits.get(j).into_iter().flatten() {
-                    if h.want[0] != next || !want[i..].starts_with(&h.want) {
+                    if h.want[0] != next
+                        || !want[i..].starts_with(&h.want)
+                        || h.at_start && !edge(i)
+                        || h.at_end && !edge(i + h.want.len())
+                    {
                         continue;
                     }
-                    let to = (i + h.want.len()) * w + j + h.got.len();
-                    let c = c + t.habit + h.cost;
-                    if c < d[to]
-                        && (!h.at_start || edge(i))
-                        && (!h.at_end || edge(i + h.want.len()))
-                    {
-                        d[to] = c;
+                    let to = (i + h.want.len()) * row + (j + h.got.len()) * ways;
+                    for (r, t) in self.regimes.iter().enumerate() {
+                        d[to + r] = d[to + r].min(d[at + r] + t.habit + h.cost);
                     }
                 }
             }
         }
-        d[n * w + m]
+        d.split_off(n * row + m * ways)
     }
 }
 

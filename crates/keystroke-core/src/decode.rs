@@ -6,12 +6,14 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use rustc_hash::FxHashSet;
+
 use crate::channel::{Channel, Params};
 use crate::layout::{strip_marks, Geometry, Layout, Stroke, FOREIGN};
 use crate::lm::{State, WordId};
-use crate::model::{Model, BOS, EOS, NUM, SKIP, SPECIALS, UNK};
-use crate::text::{self, Chunk, Kind};
-use crate::trie::{Scratch, SearchOptions, Trie, LAZY};
+use crate::model::{Model, BOS, EOS, NUM, SPECIALS, UNK};
+use crate::text::{self, Chunk, Kind, Rules};
+use crate::trie::{Scratch, SearchOptions, Trie, ENDING, LAZY};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -28,6 +30,10 @@ pub struct Options {
     pub untrusted: f32,
     /// Cost per character of an unknown word, on top of the character model.
     pub unknown: f32,
+    /// Cost per letter of a word with digits in it.
+    pub mixed: f32,
+    /// Weight of the cost of odd punctuation.
+    pub punctuation: f32,
     pub beam: usize,
     pub width: f32,
     pub prior: f32,
@@ -46,6 +52,8 @@ impl Default for Options {
             lazy: 1.5,
             untrusted: 1.0,
             unknown: 0.0,
+            mixed: 3.0,
+            punctuation: 1.0,
             beam: 250,
             width: 14.0,
             prior: 0.6,
@@ -90,6 +98,9 @@ struct Arc_ {
     /// Key-press cost under each regime.
     typing: Vec<f32>,
     text: Option<String>,
+    /// Byte range of the typed text it explains.
+    start: usize,
+    end: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -100,38 +111,66 @@ struct Hyp {
     arc: u32,
 }
 
+thread_local! {
+    static SCRATCH: RefCell<Scratch> = RefCell::default();
+}
+
 pub struct Engine {
     pub model: Arc<Model>,
     pub layout: Layout,
     pub options: Options,
-    channel: Channel,
-    trie: Trie,
-    scratch: RefCell<Scratch>,
+    pub rules: Rules,
+    pub(crate) channel: Channel,
+    trie: Arc<Trie>,
 }
 
 impl Engine {
     pub fn new(model: Arc<Model>, geometry: &Geometry, layout: Layout, options: Options) -> Self {
         let channel = Channel::new(options.params.clone(), geometry, &layout);
+        let rules = Rules::new(&model.lang);
         let mut entries: Vec<(Vec<Stroke>, WordId)> = Vec::with_capacity(model.words.len());
+        let mut glue = FxHashSet::default();
         for (i, w) in model.words.iter().enumerate().skip(SPECIALS.len()) {
-            let s = layout.strokes(w);
+            let id = i as WordId;
+            let first = if rules.glues_before(w) {
+                vec![ENDING]
+            } else {
+                vec![]
+            };
+            if rules.glues_next(w) {
+                glue.insert(id);
+            }
+            let path = |w: &str| [first.clone(), layout.strokes(w)].concat();
+            let spelled = model.spelled(id);
+            let s = path(spelled);
             if !w.is_ascii() {
-                let plain = strip_marks(w);
-                let p = layout.strokes(&plain);
+                let p = path(&strip_marks(spelled));
                 if p != s {
-                    entries.push((p, i as WordId | LAZY));
+                    entries.push((p, id | LAZY));
                 }
             }
-            entries.push((s, i as WordId));
+            entries.push((s, id));
         }
-        let trie = Trie::build(entries, |w| model.lm.unigram(w & !LAZY));
+        let trie = Trie::build(entries, |w| model.lm.unigram(w & !LAZY), glue);
         Engine {
             model,
             layout,
             options,
+            rules,
             channel,
-            trie,
-            scratch: RefCell::default(),
+            trie: Arc::new(trie),
+        }
+    }
+
+    /// The same engine with other options, sharing the big tables.
+    pub fn with_options(&self, geometry: &Geometry, options: Options) -> Self {
+        Engine {
+            model: self.model.clone(),
+            layout: self.layout.clone(),
+            channel: Channel::new(options.params.clone(), geometry, &self.layout),
+            options,
+            rules: self.rules.clone(),
+            trie: self.trie.clone(),
         }
     }
 
@@ -152,57 +191,90 @@ impl Engine {
         self.layout.strokes(text)
     }
 
-    /// The typed text taken at face value.
-    fn literal(&self, chunk: &Chunk, to: usize) -> Arc_ {
-        let hit: Vec<f32> = self.channel.regimes.iter().map(|t| t.hit).collect();
-        let n = match chunk.kind {
-            Kind::Word => self.strokes_of(&chunk.core).len() as f32,
-            _ => 0.0,
-        };
-        let mut fixed = 0.0;
-        let mut words = vec![];
-        match chunk.kind {
-            Kind::Number => words.push(NUM),
-            Kind::Skip => words.push(SKIP),
-            Kind::None => {}
-            Kind::Word => {
-                for part in text::words(&chunk.core) {
-                    match self.model.id(part) {
-                        Some(w) => {
-                            words.push(w);
-                            if !self.model.trusted[w as usize] {
-                                fixed += self.options.untrusted;
-                            }
-                        }
-                        None => {
-                            words.push(UNK);
-                            fixed += self.options.lm_weight * self.model.chars.cost(part)
-                                + self.options.unknown * part.chars().count() as f32;
-                        }
-                    }
+    /// The language model's ids for a chunk taken at face value, and what its
+    /// unknown words cost.
+    fn read(&self, chunk: &Chunk) -> (Vec<WordId>, f32) {
+        let o = &self.options;
+        let mut ids = vec![];
+        let mut cost = 0.0;
+        for t in &chunk.tokens {
+            if t == text::NUMBER {
+                ids.push(NUM);
+                let letters = chunk.core.chars().filter(|&c| text::is_letter(c)).count();
+                cost += o.mixed * letters as f32;
+            } else if chunk.kind == Kind::Skip {
+                ids.push(UNK);
+            } else if let Some(w) = self.model.id(t) {
+                ids.push(w);
+                if !self.model.trusted[w as usize] {
+                    cost += o.untrusted;
                 }
+            } else if let Some((stem, ending)) = text::split_stem(t, &self.model) {
+                ids.extend([stem, ending]);
+            } else {
+                ids.push(UNK);
+                cost +=
+                    o.lm_weight * self.model.chars.cost(t) + o.unknown * t.chars().count() as f32;
             }
         }
+        (ids, cost)
+    }
+
+    fn is_known(&self, chunk: &Chunk) -> bool {
+        chunk
+            .tokens
+            .iter()
+            .all(|t| self.model.id(t).is_some() || text::split_stem(t, &self.model).is_some())
+    }
+
+    fn literal(&self, chunk: &Chunk, to: usize) -> Arc_ {
+        let n = match chunk.kind {
+            Kind::Skip | Kind::Number => 0.0,
+            _ => self.strokes_of(&chunk.core).len() as f32,
+        };
+        let (words, fixed) = self.read(chunk);
+        let typing = self.channel.regimes.iter().map(|t| t.hit * n).collect();
         Arc_ {
             to,
             words,
             fixed,
-            typing: hit.iter().map(|h| h * n).collect(),
+            typing,
             text: None,
+            start: chunk.start,
+            end: chunk.end,
         }
     }
 
-    /// Everything chunks `i..j` could have been meant as.
-    fn candidates(&self, chunks: &[Chunk], i: usize, j: usize, regime: usize, out: &mut Vec<Arc_>) {
-        let o = &self.options;
-        let mut got: Vec<Stroke> = vec![];
-        for (k, c) in chunks[i..j].iter().enumerate() {
-            if k > 0 {
-                got.push(self.channel.space);
+    /// How surprising punctuation is where it stands.
+    fn punctuation(&self, gap: &str) -> f32 {
+        let cost = |c: char| match c {
+            ' ' | '\n' | '\t' | '\r' => 0.0,
+            ',' | '.' | '?' | '!' | ':' | '…' => 1.0,
+            '"' | '(' | ')' | '-' | '\'' | '’' | '‘' | '“' | '”' | '«' | '»' | '–' | '—' => {
+                2.0
             }
-            got.extend(self.strokes_of(&c.core));
-        }
-        if got.is_empty() || got.len() > 40 {
+            ';' | '/' => 4.0,
+            _ => 6.0,
+        };
+        self.options.punctuation * gap.chars().map(cost).sum::<f32>()
+    }
+
+    /// Everything that `input[start..end]`, which covers chunks `i..j`, could
+    /// have been meant as.
+    #[allow(clippy::too_many_arguments)]
+    fn candidates(
+        &self,
+        input: &str,
+        chunks: &[Chunk],
+        (i, j): (usize, usize),
+        (start, end): (usize, usize),
+        regime: usize,
+        out: &mut Vec<Arc_>,
+    ) {
+        let o = &self.options;
+        let typed = self.rules.normal(&input[start..end]);
+        let got = self.strokes_of(&typed);
+        if got.is_empty() || got.len() > 48 {
             return;
         }
         let search = SearchOptions {
@@ -211,31 +283,41 @@ impl Engine {
             prior: o.prior,
             keep: o.keep,
             regime,
-            max_words: (j - i + 1) as u8,
+            max_words: (j - i) as u8
+                + chunks[i..j]
+                    .iter()
+                    .map(|c| c.tokens.len())
+                    .max()
+                    .unwrap_or(1) as u8,
         };
-        let found = self.trie.search(
-            &self.channel,
-            &got,
-            |w| self.word_cost(w),
-            &search,
-            &mut self.scratch.borrow_mut(),
-        );
-        let typed: Vec<&str> = chunks[i..j].iter().map(|c| c.core.as_str()).collect();
-        let typed = typed.join(" ");
-        let known = chunks[i..j]
-            .iter()
-            .all(|c| self.model.id(&c.core).is_some());
+        let found = SCRATCH.with_borrow_mut(|scratch| {
+            self.trie
+                .search(&self.channel, &got, |w| self.word_cost(w), &search, scratch)
+        });
+        // Punctuation that turns out to be letters no longer costs anything.
+        let mut absorbed = input[start..chunks[i].start].to_owned();
+        for pair in chunks[i..j].windows(2) {
+            absorbed.push_str(&input[pair[0].end..pair[1].start]);
+        }
+        absorbed.push_str(&input[chunks[j - 1].end..end]);
+        let absorbed = self.punctuation(&absorbed);
+        let known = chunks[i..j].iter().all(|c| self.is_known(c));
+        let cores: Vec<&str> = chunks[i..j].iter().map(|c| c.core.as_str()).collect();
+        let apart = cores.join(" ");
         for f in found {
             let mut want: Vec<Stroke> = vec![];
-            let mut fixed = 0.0;
+            let mut fixed = -absorbed;
             let mut spelled = String::new();
-            for (k, &w) in f.words.iter().enumerate() {
+            let mut glued = true;
+            for &w in &f.words {
                 let id = w & !LAZY;
                 let word = self.model.word(id);
-                if k > 0 {
+                if !(glued || self.rules.glues_before(word)) {
                     want.push(self.channel.space);
                     spelled.push(' ');
                 }
+                glued = self.rules.glues_next(word);
+                let word = self.model.spelled(id);
                 spelled.push_str(word);
                 if w & LAZY != 0 {
                     want.extend(self.strokes_of(&strip_marks(word)));
@@ -250,9 +332,9 @@ impl Engine {
             if spelled == typed {
                 continue; // the literal reading covers it
             }
-            // A pair is only worth an arc if the words do not line up one to one
-            // with the chunks; otherwise each chunk has its own arcs already.
-            if j - i > 1 && f.words.len() == j - i && !moved_space(&typed, &spelled) {
+            // A pair is only worth an arc if the space moved; otherwise each
+            // chunk has its own arcs already.
+            if j - i > 1 && !moved_space(&apart, &spelled) {
                 continue;
             }
             fixed += o.caution + if known { o.caution_known } else { 0.0 };
@@ -266,31 +348,62 @@ impl Engine {
                 fixed,
                 typing,
                 text: Some(spelled),
+                start,
+                end,
             });
         }
     }
 
-    fn lattice(&self, chunks: &[Chunk]) -> Vec<Vec<Arc_>> {
+    fn lattice(&self, input: &str, chunks: &[Chunk]) -> Vec<Vec<Arc_>> {
         let hard = self.channel.regimes.len() - 1;
         let middle = hard.saturating_sub(1);
         let mut out: Vec<Vec<Arc_>> = vec![];
+        // Keys next to the letters that rarely stand at the edge of a word.
+        let odd = |c: char| matches!(c, ';' | '[' | ']' | '\\' | '/' | '=' | '\'' | '`' | '-');
         for (i, c) in chunks.iter().enumerate() {
             let mut arcs = vec![self.literal(c, i + 1)];
-            if c.kind == Kind::Word {
-                self.candidates(chunks, i, i + 1, middle, &mut arcs);
-                if self.model.id(&c.core).is_none() {
+            if matches!(c.kind, Kind::Word | Kind::Mixed) {
+                let one = (i, i + 1);
+                self.candidates(input, chunks, one, (c.start, c.end), middle, &mut arcs);
+                let known = c.kind == Kind::Word && self.is_known(c);
+                if !known {
                     let mut more = vec![];
-                    self.candidates(chunks, i, i + 1, hard, &mut more);
+                    self.candidates(input, chunks, one, (c.start, c.end), hard, &mut more);
                     more.retain(|m| !arcs.iter().any(|a| a.text == m.text));
                     arcs.append(&mut more);
                 }
+                let mark =
+                    |k: Option<char>| k.filter(|&k| odd(k) || !known && matches!(k, ',' | '.'));
+                // Only a mark with nothing but space beyond it: `wil; go`.
+                let edge = |beyond: Option<char>| beyond.map_or(true, char::is_whitespace);
+                let mut left = input[..c.start].chars().rev();
+                let before = mark(left.next()).filter(|_| edge(left.next()));
+                let mut right = input[c.end..].chars();
+                let after = mark(right.next()).filter(|_| edge(right.next()));
+                let from = c.start - before.map_or(0, char::len_utf8);
+                let upto = c.end + after.map_or(0, char::len_utf8);
+                if before.is_some() {
+                    self.candidates(input, chunks, one, (from, c.end), middle, &mut arcs);
+                }
+                if after.is_some() {
+                    self.candidates(input, chunks, one, (c.start, upto), middle, &mut arcs);
+                }
                 if let Some(d) = chunks.get(i + 1) {
-                    let joinable = d.kind == Kind::Word && c.trail.is_empty() && d.lead.is_empty();
-                    let odd =
-                        |c: &Chunk| c.core.chars().count() < 2 || self.model.id(&c.core).is_none();
+                    let gap = &input[c.end..d.start];
+                    let near = gap.trim().chars().count() <= 1 && gap.chars().count() <= 2;
+                    let joinable =
+                        matches!(d.kind, Kind::Word | Kind::Mixed) && near && !gap.contains('\n');
+                    let suspect = |c: &Chunk| c.core.chars().count() < 2 || !self.is_known(c);
                     let joined = format!("{}{}", c.core, d.core);
-                    if joinable && (odd(c) || odd(d) || self.model.id(&joined).is_some()) {
-                        self.candidates(chunks, i, i + 2, middle, &mut arcs);
+                    if joinable && (suspect(c) || suspect(d) || self.model.id(&joined).is_some()) {
+                        self.candidates(
+                            input,
+                            chunks,
+                            (i, i + 2),
+                            (c.start, d.end),
+                            middle,
+                            &mut arcs,
+                        );
                     }
                 }
             }
@@ -304,6 +417,7 @@ impl Engine {
         &self,
         chunks: &[Chunk],
         arcs: &[Vec<Arc_>],
+        gaps: &[f32],
         regime: usize,
     ) -> (f32, Vec<(usize, usize)>) {
         let o = &self.options;
@@ -326,8 +440,11 @@ impl Engine {
                 let hyp = all[h as usize];
                 for (k, a) in arcs[i].iter().enumerate() {
                     let mut state = hyp.state;
-                    let mut cost = hyp.cost + a.fixed + a.typing[regime];
+                    let mut cost = hyp.cost + a.fixed + a.typing[regime] + gaps[a.to - 1];
                     for &w in &a.words {
+                        if w == NUM && state.last == NUM {
+                            continue; // numbers in a row count as one
+                        }
                         let (c, s) = lm.step(state, w);
                         cost += o.lm_weight * c;
                         state = s;
@@ -389,11 +506,17 @@ impl Engine {
     }
 
     pub fn correct(&self, input: &str) -> Correction {
-        let chunks = text::chunks(input, &self.model.lang);
-        let arcs = self.lattice(&chunks);
+        let chunks = self.rules.chunks(input);
+        let arcs = self.lattice(input, &chunks);
+        let next = |i: usize| chunks.get(i + 1).map_or(input.len(), |c| c.start);
+        let gaps: Vec<f32> = chunks
+            .iter()
+            .enumerate()
+            .map(|(i, c)| self.punctuation(&input[c.end..next(i)]))
+            .collect();
         let mut best = (f32::INFINITY, vec![], 0);
         for (r, regime) in self.options.params.regimes.iter().enumerate() {
-            let (cost, path) = self.best_path(&chunks, &arcs, r);
+            let (cost, path) = self.best_path(&chunks, &arcs, &gaps, r);
             if cost + regime.prior < best.0 {
                 best = (cost + regime.prior, path, r);
             }
@@ -403,8 +526,8 @@ impl Engine {
             .enumerate()
             .map(|(i, c)| vec![self.literal(c, i + 1)])
             .collect();
-        let literal_cost =
-            self.best_path(&chunks, &only_literal, 0).0 + self.options.params.regimes[0].prior;
+        let literal_cost = self.best_path(&chunks, &only_literal, &gaps, 0).0
+            + self.options.params.regimes[0].prior;
 
         let mut text = String::with_capacity(input.len() + 8);
         let mut changes = vec![];
@@ -412,11 +535,11 @@ impl Engine {
         for (i, k) in best.1 {
             let arc = &arcs[i][k];
             let Some(word) = &arc.text else { continue };
-            let (first, last) = (&chunks[i], &chunks[arc.to - 1]);
-            let (start, end) = (first.core_start, last.core_end);
+            let (start, end) = (arc.start, arc.end);
             let from = &input[start..end];
-            let to = text::match_case(from, word, &arc.words, &self.model);
-            if to == from {
+            let to = self.rules.match_case(from, word, &arc.words, &self.model);
+            // Two neighbours cannot both claim the mark between them.
+            if to == from || start < done {
                 continue;
             }
             text.push_str(&input[done..start]);
@@ -447,16 +570,14 @@ impl Engine {
 
     /// The likeliest meanings of one word between `left` and `right`.
     pub fn suggest(&self, word: &str, left: &str, right: &str, count: usize) -> Vec<Suggestion> {
-        let lang = &self.model.lang;
-        let mut chunk = text::whole_word(word, lang);
-        chunk.kind = Kind::Word;
-        let chunks = [chunk];
-        let arcs = self.lattice(&chunks);
+        let chunks = [self.rules.whole(word)];
+        let arcs = self.lattice(word, &chunks);
         let lm = &self.model.lm;
         let ids = |t: &str| -> Vec<WordId> {
-            text::chunks(t, lang)
+            self.rules
+                .chunks(t)
                 .iter()
-                .flat_map(|c| self.literal(c, 1).words)
+                .flat_map(|c| self.read(c).0)
                 .collect()
         };
         let mut before = lm.start(BOS);
@@ -478,7 +599,7 @@ impl Engine {
                 .map(|(r, t)| (-(cost + t + r.prior) as f64).exp() as f32)
                 .sum();
             let text = match &a.text {
-                Some(t) => text::match_case(word, t, &a.words, &self.model),
+                Some(t) => self.rules.match_case(word, t, &a.words, &self.model),
                 None => word.to_owned(),
             };
             scored.push((if p > 0.0 { -p.ln() } else { cost + 100.0 }, text));
@@ -505,16 +626,17 @@ impl Engine {
 
     /// How many words of the text the vocabulary does not have.
     pub fn unknown_words(&self, input: &str) -> usize {
-        let chunks = text::chunks(input, &self.model.lang);
-        let words = chunks.iter().filter(|c| c.kind == Kind::Word);
-        words
-            .filter(|c| text::words(&c.core).any(|w| self.model.id(w).is_none()))
+        let chunks = self.rules.chunks(input);
+        chunks
+            .iter()
+            .filter(|c| c.kind == Kind::Word && !self.is_known(c))
             .count()
     }
 
-    /// Whether every character of the text can be typed on this layout.
+    /// Whether every word of the text can be typed on this layout.
     pub fn can_type(&self, input: &str) -> bool {
-        text::chunks(input, &self.model.lang)
+        let chunks = self.rules.chunks(input);
+        chunks
             .iter()
             .all(|c| c.kind != Kind::Word || !self.strokes_of(&c.core).contains(&FOREIGN))
     }

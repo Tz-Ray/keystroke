@@ -1,5 +1,8 @@
 //! `keystroke-build pack <lang> <build/lm/lang> <model file>` packs a model.
+//! `keystroke-build eval|tune <model file> <benchmark files...>` scores and tunes.
 //! `keystroke-build try <model file> <layout> [text]` corrects text or stdin.
+
+mod eval;
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -193,6 +196,8 @@ fn main() {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match args[..] {
         ["pack", lang, dir, out] => pack(lang, Path::new(dir), Path::new(out)),
+        ["eval", ref rest @ ..] if rest.len() > 1 => eval::main(false, rest),
+        ["tune", ref rest @ ..] if rest.len() > 1 => eval::main(true, rest),
         ["try", model, layout] => attempt(Path::new(model), layout, None),
         ["try", model, layout, text] => attempt(Path::new(model), layout, Some(text)),
         _ => {

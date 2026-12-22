@@ -14,8 +14,7 @@ pub const UNK: WordId = 0;
 pub const BOS: WordId = 1;
 pub const EOS: WordId = 2;
 pub const NUM: WordId = 3;
-pub const SKIP: WordId = 4;
-pub const SPECIALS: [&str; 5] = ["<unk>", "<s>", "</s>", "<num>", "<skip>"];
+pub const SPECIALS: [&str; 4] = ["<unk>", "<s>", "</s>", "<num>"];
 
 #[derive(Clone, Debug, Default)]
 pub struct Model {
@@ -151,7 +150,7 @@ impl Model {
             ..Model::default()
         };
         let total: f32 = counts.iter().map(|c| c.1).sum::<f32>() * 1.1;
-        let special = [0.01, 1e-6, 0.05, 0.01, 0.01];
+        let special = [0.01, 1e-6, 0.05, 0.01];
         m.words = SPECIALS.iter().map(|s| s.to_string()).collect();
         m.words.extend(counts.iter().map(|c| c.0.to_owned()));
         let p = special
@@ -191,6 +190,12 @@ impl Model {
     /// How the word is usually written.
     pub fn usual(&self, w: WordId) -> &str {
         self.surface.get(&w).map_or(&self.words[w as usize], |s| s)
+    }
+
+    /// The word as it appears in text: Korean endings lose their `+`.
+    pub fn spelled(&self, w: WordId) -> &str {
+        let s = self.word(w);
+        s.strip_prefix('+').unwrap_or(s)
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {

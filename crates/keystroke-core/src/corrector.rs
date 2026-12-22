@@ -1,9 +1,7 @@
 //! The front door: several languages and layouts, and text typed with the
 //! hands or the layout in the wrong place.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rustc_hash::FxHashMap;
 use serde::Serialize;
@@ -41,12 +39,14 @@ pub struct Outcome {
     pub literal_cost: f32,
 }
 
+type Engines = FxHashMap<(String, String), Arc<Engine>>;
+
 pub struct Corrector {
-    geometry: Geometry,
+    pub(crate) geometry: Geometry,
     options: Options,
-    layouts: FxHashMap<String, Layout>,
+    pub(crate) layouts: FxHashMap<String, Layout>,
     models: Vec<Arc<Model>>,
-    engines: RefCell<FxHashMap<(String, String), Rc<Engine>>>,
+    engines: Mutex<Engines>,
 }
 
 impl Corrector {
@@ -56,14 +56,18 @@ impl Corrector {
             options,
             layouts: FxHashMap::default(),
             models: vec![],
-            engines: RefCell::default(),
+            engines: Mutex::default(),
         })
+    }
+
+    fn engines(&self) -> MutexGuard<'_, Engines> {
+        self.engines.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn add_layout(&mut self, json: &str) -> Result<String> {
         let layout = Layout::from_json(json, &self.geometry)?;
         let id = layout.id.clone();
-        self.engines.borrow_mut().retain(|k, _| k.1 != id);
+        self.engines().retain(|k, _| k.1 != id);
         self.layouts.insert(id.clone(), layout);
         Ok(id)
     }
@@ -74,7 +78,7 @@ impl Corrector {
 
     pub fn add(&mut self, model: Model) -> Result<String> {
         let lang = model.lang.clone();
-        self.engines.borrow_mut().retain(|k, _| k.0 != lang);
+        self.engines().retain(|k, _| k.0 != lang);
         self.models.retain(|m| m.lang != lang);
         self.models.push(Arc::new(model));
         Ok(lang)
@@ -95,9 +99,9 @@ impl Corrector {
     }
 
     /// The engine for a language on a layout, built on first use.
-    pub fn engine(&self, lang: &str, layout: &str) -> Result<Rc<Engine>> {
+    pub fn engine(&self, lang: &str, layout: &str) -> Result<Arc<Engine>> {
         let key = (lang.to_owned(), layout.to_owned());
-        if let Some(e) = self.engines.borrow().get(&key) {
+        if let Some(e) = self.engines().get(&key) {
             return Ok(e.clone());
         }
         let Some(model) = self.models.iter().find(|m| m.lang == lang) else {
@@ -112,8 +116,8 @@ impl Corrector {
             l.clone(),
             self.options.clone(),
         );
-        let e = Rc::new(e);
-        self.engines.borrow_mut().insert(key, e.clone());
+        let e = Arc::new(e);
+        self.engines().insert(key, e.clone());
         Ok(e)
     }
 
@@ -234,7 +238,13 @@ impl Corrector {
     }
 
     /// What the text would have been with the hand in its place.
-    fn unshift(&self, text: &str, layout: &Layout, hand: Hand, columns: i8) -> Option<String> {
+    pub(crate) fn unshift(
+        &self,
+        text: &str,
+        layout: &Layout,
+        hand: Hand,
+        columns: i8,
+    ) -> Option<String> {
         let g = &self.geometry;
         map_strokes(text, layout, layout, |s| {
             let k = (s & 0x3F) as usize;

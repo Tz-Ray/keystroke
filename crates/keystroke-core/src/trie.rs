@@ -1,6 +1,6 @@
 //! Every known word as a path of key presses, and the search through them.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::channel::Channel;
 use crate::layout::{Stroke, FOREIGN};
@@ -15,12 +15,23 @@ pub struct Trie {
     /// Cost of the commonest word at or below each node.
     best: Vec<f32>,
     words: Vec<WordId>,
+    /// Where words that follow another without a space begin, if there are any.
+    endings: Option<u32>,
+    /// Words that the next one follows without a space.
+    glue: FxHashSet<WordId>,
 }
+
+/// Starts the path of every word that follows another without a space.
+pub const ENDING: Stroke = 0x7F;
 
 impl Trie {
     /// `entries` are (presses, word); `cost` is each word's unigram cost.
-    pub fn build(mut entries: Vec<(Vec<Stroke>, WordId)>, cost: impl Fn(WordId) -> f32) -> Self {
-        entries.retain(|(s, _)| !s.is_empty() && !s.contains(&FOREIGN));
+    pub fn build(
+        mut entries: Vec<(Vec<Stroke>, WordId)>,
+        cost: impl Fn(WordId) -> f32,
+        glue: FxHashSet<WordId>,
+    ) -> Self {
+        entries.retain(|(s, _)| !matches!(s[..], [] | [ENDING]) && !s.contains(&FOREIGN));
         entries.sort_unstable();
         let mut t = Trie {
             stroke: vec![0],
@@ -81,6 +92,8 @@ impl Trie {
             .zip(&ends)
             .flat_map(|(&a, &b)| [a, b])
             .collect();
+        t.endings = t.child(0, ENDING);
+        t.glue = glue;
         t
     }
 
@@ -298,9 +311,13 @@ impl Trie {
                 if p.rank > here.best + o.width {
                     continue;
                 }
-                let prev = (p.node != 0).then(|| self.stroke[p.node as usize]);
+                let inside = p.node != 0 && Some(p.node) != self.endings;
+                let prev = inside.then(|| self.stroke[p.node as usize]);
                 for c in self.children(p.node) {
                     let s = self.stroke[c as usize];
+                    if s == ENDING {
+                        continue;
+                    }
                     here.add(new(c, p.chain, p.cost + channel.del(t, prev, s)), o.width);
                     if i < n {
                         let cost = p.cost + channel.sub(t, s, got[i]);
@@ -337,8 +354,15 @@ impl Trie {
                         let next = &scratch.layers[(i + 1) % 3];
                         let stay = got[i] != space && missing + root <= here.best + o.width;
                         let go = typed + root <= next.best + o.width;
-                        if stay || go {
+                        let glued = self.glue.contains(&(w & !LAZY));
+                        if stay || go || glued || self.endings.is_some() {
                             let c = scratch.chain(p.chain, w);
+                            if glued {
+                                here.add(new(0, c, cost), o.width);
+                            }
+                            if let Some(e) = self.endings {
+                                here.add(new(e, c, cost), o.width);
+                            }
                             if stay {
                                 here.add(new(0, c, missing), o.width);
                             }

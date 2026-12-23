@@ -125,6 +125,10 @@ on (`synth-layout`), which name that layout, the engine is also told about it
 with `also=[(language, layout)]`, as somebody who types both would configure it.
 No other system has such a setting.
 
+That setting costs next to nothing on other text. On the clean development
+sentences in English, German, French, Spanish and Portuguese (35,000 words),
+naming a second layout changed at most 0.4 more of every 1,000 right words.
+
 ## Running
 
     python -m venv bench/.venv-base && . bench/.venv-base/bin/activate

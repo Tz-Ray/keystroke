@@ -28,7 +28,8 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
     Plain,
-    /// A capital at the start of a sentence, where every word has one.
+    /// No telling: a capital at the start of a sentence, where every word has
+    /// one, or a script without capitals.
     First,
     /// A capital in the middle of a sentence: probably a name.
     Name,
@@ -418,6 +419,41 @@ impl Rules {
     }
 
     fn run(&self, input: &str, start: usize, end: usize, out: &mut Vec<Chunk>) {
+        if !self.script {
+            self.word(input, start, end, out);
+            return;
+        }
+        // Korean writes `3월` and `PC방에서` without a space. Each part is a
+        // chunk of its own, so that mending one leaves the others alone.
+        let count = out.len();
+        let mut part = |from: usize, to: usize| {
+            let follows = out.len() > count;
+            let n = out.len();
+            self.word(input, from, to, out);
+            if let (true, Some(token)) = (follows, out[n..].iter_mut().next()) {
+                let token = &mut token.tokens[0];
+                if token.starts_with(is_hangul) {
+                    token.insert(0, '+');
+                }
+            }
+        };
+        let mut from = start;
+        let mut last = None;
+        for (i, c) in input[start..end].char_indices() {
+            if is_invisible(c) {
+                continue;
+            }
+            let class = (is_digit(c), is_hangul(c));
+            if last.is_some_and(|l| l != class) {
+                part(from, start + i);
+                from = start + i;
+            }
+            last = Some(class);
+        }
+        part(from, end);
+    }
+
+    fn word(&self, input: &str, start: usize, end: usize, out: &mut Vec<Chunk>) {
         let raw = &input[start..end];
         let (tokens, lead, trail) = self.split(&self.normal(raw));
         if tokens.is_empty() {
@@ -541,6 +577,8 @@ fn shapes(input: &str, chunks: &mut [Chunk]) {
             } else {
                 Shape::Name
             }
+        } else if c.core.starts_with(is_hangul) {
+            Shape::First
         } else {
             Shape::Plain
         };
@@ -591,12 +629,13 @@ fn is_skip(c: &[char]) -> bool {
 }
 
 /// A Korean word missing from the vocabulary, as a known stem and the longest
-/// known ending.
+/// known ending. What follows a number (`+개를`) is split in the same way.
 pub fn split_stem(word: &str, model: &Model) -> Option<(WordId, WordId)> {
-    if !word.chars().all(is_hangul) {
+    let plus = usize::from(word.starts_with('+'));
+    if !word[plus..].chars().all(is_hangul) {
         return None;
     }
-    word.char_indices().skip(1).find_map(|(i, _)| {
+    word.char_indices().skip(1 + plus).find_map(|(i, _)| {
         Some((
             model.id(&word[..i])?,
             model.id(&format!("+{}", &word[i..]))?,
@@ -607,6 +646,23 @@ pub fn split_stem(word: &str, model: &Model) -> Option<(WordId, WordId)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn korean_digits_stand_apart_from_the_word() {
+        let text = "7월에 PC방";
+        let chunks = Rules::new("ko").chunks(text);
+        let parts: Vec<_> = chunks
+            .iter()
+            .map(|c| (c.kind, &text[c.start..c.end], c.tokens[0].as_str()))
+            .collect();
+        let want = [
+            (Kind::Number, "7", NUMBER),
+            (Kind::Word, "월에", "+월에"),
+            (Kind::Word, "PC", "pc"),
+            (Kind::Word, "방", "+방"),
+        ];
+        assert_eq!(parts, want);
+    }
 
     #[test]
     fn cuts_text_like_the_model_builder() {

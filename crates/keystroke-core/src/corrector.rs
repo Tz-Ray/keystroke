@@ -243,6 +243,10 @@ impl Corrector {
                     let Some(t) = self.unshift(text, &engine.layout, hand, columns) else {
                         continue;
                     };
+                    // A full search is slow on nonsense, so look first.
+                    if engine.unknown_share(&t) >= share {
+                        continue;
+                    }
                     let reading = Reading::ShiftedHands {
                         hand: name,
                         columns,
@@ -267,7 +271,11 @@ impl Corrector {
         for (other_lang, other_layout) in &ways[1..] {
             let other = self.engine(other_lang, other_layout)?;
             if other.can_type(text) {
-                share = share.min(other.unknown_share(text));
+                let strange = other.unknown_share(text);
+                if strange > share {
+                    continue; // it makes more sense as it is
+                }
+                share = strange;
                 let direct = other.correct(text);
                 consider(direct, 1.0, Reading::Direct, other_lang, other_layout);
             }
@@ -287,10 +295,14 @@ impl Corrector {
                     let Some(t) = reread(text, &self.layouts[active], &self.layouts[meant]) else {
                         continue;
                     };
+                    let engine = self.engine(meant_lang, meant)?;
+                    if engine.unknown_share(&t) >= share {
+                        continue;
+                    }
                     let reading = Reading::WrongLayout {
                         active: active.clone(),
                     };
-                    let c = self.engine(meant_lang, meant)?.correct(&t);
+                    let c = engine.correct(&t);
                     consider(c, WRONG_LAYOUT, reading, meant_lang, meant);
                 }
             }

@@ -152,10 +152,14 @@ def hunspell_known(lang: str, rows) -> list[bool]:
 
 MOJIBAKE = re.compile("[\u0250-\u02af]|äô")  # IPA letters (spam) and UTF-8 read as Mac Roman
 ENTITIES = {"ldquo", "rdquo", "lsquo", "rsquo", "bdquo", "laquo", "raquo", "nbsp", "mdash", "ndash", "hellip", "quot"}
-VOCAB_RULES = 4  # bump when choose_vocab changes; older vocabularies are rebuilt
+VOCAB_RULES = 5  # bump when choose_vocab changes; older vocabularies are rebuilt
 NOUN_CAPITALS = {"de"}  # capitalised words are not a sign of names here
 ELIDED = {"fr": ["l", "d", "j", "m", "t", "s", "c", "n", "qu", "jusqu", "lorsqu", "puisqu"],
           "it": ["l", "d", "c", "un", "dell", "all", "dall", "nell", "sull", "quest", "quell"]}
+
+
+CIRCUMFLEX = str.maketrans("âîû", "aiu")
+TONOS = dict(zip("άέήίόύώΐΰ", "αεηιουωϊϋ"))
 
 
 def fold(s: str) -> str:
@@ -294,7 +298,7 @@ def korean_vocab(lang: str, st: Steps) -> dict:
             c = counts[FIRST + i]
             if c > 0:
                 surf = info[w][4] if w in info else w
-                rows.append((w, c, surf, status == "g" or w in wf))
+                rows.append((w, c, surf, status == "g" or w in wf or w.startswith("+")))
     rows.sort(key=lambda r: (-r[1], r[0]))
     out = OUT / lang
     out.mkdir(parents=True, exist_ok=True)
@@ -377,6 +381,8 @@ def choose_vocab(lang: str, st: Steps, tokens: int) -> dict:
         # names and stray single letters.
         if w in ENTITIES or MOJIBAKE.search(w) or (len(w) == 1 and lang != "ko" and wf.get(w, 0) < 4):
             return True
+        if lang == "tr" and w.translate(CIRCUMFLEX) in hun:  # zekâ, âşık
+            return False
         if w[0] in "âœ" and w[1:] in hun:
             return True
         for ch in "íâ":
@@ -385,6 +391,11 @@ def choose_vocab(lang: str, st: Steps, tokens: int) -> dict:
                 if fixed in hun or fixed in wf or (fixed.endswith("'") and (fixed[:-1] in hun or fixed + "t" in hun)):
                     return True
         return False
+
+    def enclitic(w: str) -> bool:
+        # Greek adds an accent before μου, σου, του: η αίτησή μου.
+        at = [i for i, ch in enumerate(w) if ch in TONOS] if lang == "el" else []
+        return len(at) == 2 and w[:at[1]] + TONOS[w[at[1]]] + w[at[1] + 1:] in hun
 
     def typo(w: str):
         """The word w is taken for, or None."""
@@ -436,6 +447,7 @@ def choose_vocab(lang: str, st: Steps, tokens: int) -> dict:
         if c == 0:
             continue
         df = info[w][3]
+        known = known or enclitic(w)
         if known:
             ok = c >= min_known and df >= 2
         else:
@@ -670,6 +682,9 @@ settings and commands.
   `{FINEWEB[1]}` and `{FINEWEB2[1]}`. Each model samples whole Parquet row groups from shards spread over
   the dataset.
 - **Tatoeba** sentences, under CC BY 2.0 FR. Export dated {", ".join(tat_dates) or "(see meta.json)"}.
+
+Pages that advertise sex or gambling are left out (`tools/lm/src/ads.rs`).
+Without that, such words were among the commonest in Swedish and Dutch.
 
 No Wikipedia text is used, so the models carry no share-alike terms from the
 training text.

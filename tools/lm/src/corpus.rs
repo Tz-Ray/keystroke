@@ -1,5 +1,6 @@
 //! Reading raw text (documents separated by NUL), word counts and encoding.
 
+use crate::ads::is_ad;
 use crate::tokenize::{split_eojeol, tokenize, Kind, Rules, Tok};
 use memmap2::Mmap;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -60,7 +61,9 @@ impl Source {
     fn docs(&self, part: usize) -> impl Iterator<Item = (&str, u64)> {
         let (a, b) = self.parts[part];
         self.map[a..b].split(|&b| b == 0).filter(|d| !d.is_empty())
-            .filter_map(|d| std::str::from_utf8(d).ok().map(|s| (s, hash(d))))
+            .filter_map(|d| std::str::from_utf8(d).ok())
+            .filter(|s| self.tatoeba || !is_ad(s))
+            .map(|s| (s, hash(s.as_bytes())))
     }
 
     fn is_heldout(&self, h: u64) -> bool {

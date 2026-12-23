@@ -1,6 +1,7 @@
 //! kslm: the fast parts of the Keystroke language-model build.
 //! `tools/build_lm.py` runs it; see that file for the order of the steps.
 
+mod ads;
 mod corpus;
 mod kn;
 mod tokenize;

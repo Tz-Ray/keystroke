@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Builds the language-model inputs for Keystroke.
 
+    python3.11 -m venv tools/.venv-lm
+    tools/.venv-lm/bin/pip install -r tools/lm/requirements.txt
     tools/.venv-lm/bin/python tools/build_lm.py en de fr ...
+
+It needs Rust, about 6 GB of memory and 5 GB of disk per language.
 
 For each language this writes build/lm/<lang>/: vocab.tsv, lm.arpa.gz,
 heldout.txt, meta.json and, last, READY. Work files go to build/lm-work/<lang>/

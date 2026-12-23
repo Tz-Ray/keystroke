@@ -37,6 +37,12 @@ their cost from a character model, so names and jargon can win against a
 "correction". German, Dutch, Swedish and other languages that write compounds
 as one word may put known words together (`Schreibmethoden`).
 
+No vocabulary has every form of every word. If Turkish `boynuzları`,
+`boynuzlarını` and `boynuzlarından` are known, then `boynuzlarında` is most
+likely one more form and not a slip. Each model carries a small table of which
+endings go together on one stem, and an unknown word that completes such a set
+costs less.
+
 **That nothing is wrong.** The text as typed is always one of the readings.
 Changing a word costs something by itself, more if the word exists, and a good
 deal more if it looks like a name or an acronym.

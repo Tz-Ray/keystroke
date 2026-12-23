@@ -68,6 +68,11 @@ def doubt(lm, work, out):
             if status == "g":
                 known.add(word)
     rows = [line.split("\t") for line in (lm / "vocab.tsv").read_text("utf-8").splitlines()]
+    # Korean: a known stem with an ending is as good as a dictionary word.
+    endings = {r[0][1:] for r in rows if r[0].startswith("+")}
+    if endings:
+        stems = set(known)
+        known |= {r[0] for r in rows if any(r[0][:i] in stems and r[0][i:] in endings for i in range(1, len(r[0])))}
     common = COMMON * sum(int(r[1]) for r in rows) / 1e6
     doubtful = 0
     for r in rows:

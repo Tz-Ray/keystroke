@@ -35,6 +35,8 @@ pub struct Options {
     pub unknown: f32,
     /// Cost of putting words together, in languages that write them as one.
     pub compound: f32,
+    /// Cost of taking an unknown word for a missing form of a known one.
+    pub form: f32,
     /// Cost of `'s` on a word that is rarely seen with it.
     pub possessive: f32,
     /// What every repetition of an unknown name takes off its cost.
@@ -69,6 +71,7 @@ impl Default for Options {
             untrusted: 3.9,
             unknown: 0.03,
             compound: 2.0,
+            form: 3.0,
             possessive: 4.0,
             repeated: 5.0,
             mixed: 5.1,
@@ -256,6 +259,8 @@ impl Engine {
             } else {
                 let new =
                     o.lm_weight * self.model.chars.cost(t) + o.unknown * t.chars().count() as f32;
+                let form = self.model.form(t).map(|c| o.lm_weight * c + o.form);
+                let new = form.map_or(new, |c| c.min(new));
                 match self.compound(t) {
                     Some((last, rest))
                         if rest + self.word_cost(last) < new + self.word_cost(UNK) =>

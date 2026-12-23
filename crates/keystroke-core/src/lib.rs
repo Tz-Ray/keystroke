@@ -4,6 +4,7 @@ pub mod channel;
 pub mod compose;
 pub mod corrector;
 pub mod decode;
+pub mod endings;
 pub mod explain;
 pub mod layout;
 pub mod lm;

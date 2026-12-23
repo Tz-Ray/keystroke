@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, Optional
 
-MODEL_URL = "https://raw.githubusercontent.com/Tz-Ray/keystroke/models"
+MODEL_URL = "https://raw.githubusercontent.com/Tz-Ray/keystroke/models/v1"
 """Where models are published. $KEYSTROKE_MODEL_URL takes its place if set."""
 
 SUFFIX = ".ksm"

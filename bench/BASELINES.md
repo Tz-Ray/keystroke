@@ -42,7 +42,7 @@ check is relaxed; nothing else is changed.
 | symspell | en de es fr it ru |
 | hunspell | en de fr es pt it ru nl pl tr el uk sv ko vi |
 | aspell | en de fr es pt it ru nl pl tr el uk sv vi (no Korean dictionary exists) |
-| norvig | en de es fr it nl pt ru |
+| norvig | en de es fr it nl pt ru (measured in English only) |
 | autocorrect | en es pt it ru pl tr el uk |
 | textblob | en |
 | jamspell | en fr ru |
@@ -113,9 +113,9 @@ repository states no licence. The Russian model is the small one it publishes. O
 
 Records are shuffled by a hash of their id, so every system sees the same ones.
 The dev table uses 300 records per set for English and 60 per set for each
-other language. norvig, textblob and neural are slow, and so is autocorrect in
-Polish, Russian, Turkish and Ukrainian. They run on the first 50 (English) or
-10 (other languages) of those records, and a "subset" table scores every system
+other language. norvig, textblob and neural are slow, so they run in English
+only, on the first 50 of those records. autocorrect is slow in Polish, Russian,
+Turkish and Ukrainian and runs on the first 10 there, and a "subset" table scores every system
 on exactly the same ones.
 
 ## Keystroke

@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use flate2::read::MultiGzDecoder;
 use keystroke_core::channel::Habit;
+use keystroke_core::endings::Endings;
 use keystroke_core::lm::{pack_backoff, pack_cost, CharLm};
 use keystroke_core::model::{Model, SPECIALS};
 use keystroke_core::{Context, Engine, Geometry, Layout, Options};
@@ -21,6 +22,10 @@ use rustc_hash::FxHashMap;
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 const LN10: f32 = std::f32::consts::LN_10;
+
+/// Languages whose endings tell a form that the vocabulary lacks from a
+/// misspelling. In English they do not: `begining` looks like `begin` + `ing`.
+const INFLECTED: [&str; 7] = ["el", "es", "it", "pl", "ru", "tr", "uk"];
 
 fn pack(lang: &str, dir: &Path, out: &Path) -> Res<()> {
     let mut m = Model {
@@ -136,6 +141,10 @@ fn pack(lang: &str, dir: &Path, out: &Path) -> Res<()> {
             .filter(|(_, &t)| t)
             .map(|((w, &c), _)| (w.as_str(), (c + 1.0).ln().max(1.0))),
     );
+    if INFLECTED.contains(&lang) {
+        let words = m.words.iter().zip(&m.trusted).skip(SPECIALS.len());
+        m.endings = Endings::learn(words.filter(|(_, &t)| t).map(|(w, _)| w.as_str()));
+    }
     if let Ok(text) = std::fs::read_to_string(dir.join("habits.tsv")) {
         for line in text.lines() {
             if let [want, got, cost] = line.split('\t').collect::<Vec<_>>()[..] {

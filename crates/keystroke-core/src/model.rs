@@ -6,6 +6,7 @@
 use rustc_hash::FxHashMap;
 
 use crate::channel::Habit;
+use crate::endings::Endings;
 use crate::layout::{err, Result};
 use crate::lm::{pack_backoff, pack_cost, CharLm, Lm, WordId, STEP};
 
@@ -35,6 +36,8 @@ pub struct Model {
     pub chars: CharLm,
     /// How people misspell this language.
     pub habits: Vec<Habit>,
+    /// Which endings go together.
+    pub endings: Endings,
     pub ids: FxHashMap<String, WordId>,
 }
 
@@ -213,6 +216,12 @@ impl Model {
         }
     }
 
+    /// What it costs to take an unknown word for a form that is missing here.
+    pub fn form(&self, word: &str) -> Option<f32> {
+        let known = |w: &str| self.id(w).is_some_and(|w| self.trusted[w as usize]);
+        self.endings.form(word, known)
+    }
+
     pub fn word(&self, w: WordId) -> &str {
         &self.words[w as usize]
     }
@@ -287,6 +296,12 @@ impl Model {
             put_str(&mut out, &h.got);
             out.push(pack_cost(h.cost));
         }
+        put(&mut out, self.endings.list.len() as u64);
+        for e in &self.endings.list {
+            put_str(&mut out, e);
+        }
+        out.extend_from_slice(&self.endings.cost);
+        out.push(self.endings.stem);
         out
     }
 
@@ -350,6 +365,12 @@ impl Model {
                 cost: f32::from(r.bytes(1)?[0]) * STEP,
             });
         }
+        let kinds = r.count()?;
+        for _ in 0..kinds {
+            m.endings.list.push(r.string()?);
+        }
+        m.endings.cost = r.bytes(kinds.saturating_mul(kinds))?.to_vec();
+        m.endings.stem = r.bytes(1)?[0];
         m.index();
         Ok(m)
     }

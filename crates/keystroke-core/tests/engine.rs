@@ -356,3 +356,19 @@ fn words_of_your_own() {
     assert!(c.add_words("en", &[""]).is_err());
     assert!(c.add_words("xx", &["word"]).is_err());
 }
+
+#[test]
+fn british_and_american_are_both_right() {
+    let words = [
+        ("the", 900.0),
+        ("sing", 90.0),
+        ("center", 50.0),
+        ("realize", 50.0),
+        ("real", 90.0),
+    ];
+    let e = engine("en", "us", &words);
+    for text in ["the centre", "realise", "the center", "realize"] {
+        assert_eq!(e.correct(text).text, text);
+    }
+    assert_eq!(e.correct("the cemter").text, "the center");
+}

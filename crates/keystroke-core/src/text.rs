@@ -66,7 +66,27 @@ pub struct Rules {
     abbreviations: FxHashSet<String>,
     /// Writes compounds as one word: `Schreibmethoden`.
     pub compounds: bool,
+    /// Spellings that differ from place to place.
+    regional: &'static [(&'static str, &'static str)],
 }
+
+/// British and American.
+const ENGLISH: &[(&str, &str)] = &[
+    ("ise", "ize"),
+    ("isi", "izi"),
+    ("isa", "iza"),
+    ("yse", "yze"),
+    ("ysi", "yzi"),
+    ("our", "or"),
+    ("tre", "ter"),
+    ("ence", "ense"),
+    ("ogue", "og"),
+    ("lle", "le"),
+    ("lli", "li"),
+    ("ae", "e"),
+    ("oe", "e"),
+    ("gement", "gment"),
+];
 
 const COMPOUNDING: [&str; 10] = ["de", "nl", "sv", "da", "nb", "nn", "is", "fi", "et", "hu"];
 
@@ -138,7 +158,46 @@ impl Rules {
             semicolon: flag("semicolon_ends_sentence"),
             abbreviations: set("abbreviations"),
             compounds: COMPOUNDING.contains(&lang),
+            regional: if lang == "en" { ENGLISH } else { &[] },
         }
+    }
+
+    /// Whether `typed` is how another region writes `word`, not a slip.
+    /// `known` says whether the vocabulary has `typed`.
+    pub fn is_regional(&self, typed: &str, word: &str, known: bool) -> bool {
+        // Short words differ by chance: `four` and `for`.
+        if typed.len() < 5 || word.len() < 5 {
+            return false;
+        }
+        let swapped = |a: &str, b: &str| {
+            let mut at = typed.match_indices(a);
+            at.any(|(i, _)| {
+                word.strip_prefix(&typed[..i])
+                    .and_then(|w| w.strip_prefix(b))
+                    .is_some_and(|w| w == &typed[i + a.len()..])
+            })
+        };
+        // Word lists lean towards American, so the British form may be missing.
+        let mut pairs = self.regional.iter();
+        pairs.any(|&(british, american)| {
+            swapped(british, american) || known && swapped(american, british)
+        })
+    }
+
+    /// The same word as another region writes it, if only that is known. Just
+    /// for `-ise`, which any verb may have: other words that are common enough
+    /// to matter are in the vocabulary, and `whoen` is not `when` with an `oe`.
+    pub fn twin(&self, word: &str, model: &Model) -> Option<WordId> {
+        if word.len() < 7 {
+            return None;
+        }
+        let mut pairs = self.regional.iter().filter(|p| p.1.contains('z'));
+        pairs.find_map(|&(british, american)| {
+            word.match_indices(british).find_map(|(i, _)| {
+                let end = &word[i + british.len()..];
+                model.id(&format!("{}{american}{end}", &word[..i]))
+            })
+        })
     }
 
     /// Normal form: NFC, straight apostrophes, nothing invisible, lowercase.
@@ -578,6 +637,24 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn regions() {
+        let r = Rules::new("en");
+        for (typed, word, known, same) in [
+            ("centre", "center", true, true),
+            ("center", "centre", true, true),
+            ("catastrophising", "catastrophizing", false, true),
+            ("judgement", "judgment", true, true),
+            ("travelled", "traveled", true, true),
+            ("advize", "advise", false, false),
+            ("four", "for", true, false),
+            ("cemter", "center", false, false),
+        ] {
+            assert_eq!(r.is_regional(typed, word, known), same, "{typed} {word}");
+        }
+        assert!(!Rules::new("de").is_regional("centre", "center", true));
     }
 
     #[test]

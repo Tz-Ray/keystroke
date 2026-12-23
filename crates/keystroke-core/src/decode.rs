@@ -246,7 +246,7 @@ impl Engine {
                 cost += o.mixed * (letters + switches) as f32;
             } else if chunk.kind == Kind::Skip {
                 ids.push(UNK);
-            } else if let Some(w) = self.model.id(t) {
+            } else if let Some(w) = self.word_of(t) {
                 ids.push(w);
                 if !self.model.trusted[w as usize] {
                     cost += o.untrusted;
@@ -318,9 +318,15 @@ impl Engine {
         best.pop()?.map(|(_, last, before)| (last, before))
     }
 
+    /// A word of the vocabulary, as written here or in another region.
+    fn word_of(&self, token: &str) -> Option<WordId> {
+        let same = self.model.id(token);
+        same.or_else(|| self.rules.twin(token, &self.model))
+    }
+
     fn is_known(&self, chunk: &Chunk) -> bool {
         chunk.tokens.iter().all(|t| {
-            self.model.id(t).is_some()
+            self.word_of(t).is_some()
                 || text::split_stem(t, &self.model).is_some()
                 || self.compound(t).is_some()
                 || self
@@ -382,8 +388,12 @@ impl Engine {
         let o = &self.options;
         let typed = self.rules.normal(&input[start..end]);
         let got = self.strokes_of(&typed);
-        // A word in another script was not typed on this layout: hands off.
-        if got.is_empty() || got.len() > 48 || got.contains(&FOREIGN) {
+        // Letters that this layout does not have, like the `á` of `Payaguá` on a
+        // US keyboard, were put there on purpose: hands off.
+        let foreign = typed
+            .chars()
+            .any(|c| text::is_letter(c) && !self.layout.types(c));
+        if got.is_empty() || got.len() > 48 || foreign {
             return;
         }
         let presses = self.channel.typed(&got);
@@ -465,7 +475,7 @@ impl Engine {
                     fixed += o.untrusted;
                 }
             }
-            if spelled == typed {
+            if spelled == typed || self.rules.is_regional(&typed, &spelled, known) {
                 continue; // the literal reading covers it
             }
             // A pair is only worth an arc if the space moved; otherwise each

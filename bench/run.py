@@ -14,6 +14,7 @@ import sys
 import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from functools import lru_cache
 from pathlib import Path
 
@@ -219,6 +220,30 @@ def markdown(results, comparisons, meta):
     return "\n".join(lines) + "\n"
 
 
+def run_parallel(units, jobs, fresh):
+    """Yields (unit, new records, error) for every unit.
+
+    A worker that crashes takes its whole pool with it. The units that were left
+    are then tried again, each in a process of its own.
+    """
+    left = []
+    with ProcessPoolExecutor(jobs) as pool:
+        futures = {pool.submit(run_unit, *u, fresh): u for u in units}
+        for future in as_completed(futures):
+            error = future.exception()
+            if isinstance(error, BrokenProcessPool):
+                left.append(futures[future])
+            else:
+                yield futures[future], None if error else future.result(), error
+    for i in range(0, len(left), jobs):
+        pools = [(unit, ProcessPoolExecutor(1)) for unit in left[i : i + jobs]]
+        started = [(unit, pool, pool.submit(run_unit, *unit, fresh)) for unit, pool in pools]
+        for unit, pool, future in started:
+            error = future.exception()
+            pool.shutdown()
+            yield unit, None if error else future.result(), error
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--systems", required=True, help="comma separated")
@@ -271,13 +296,8 @@ def main(argv=None):
         print(f"{name:12} {path.stem:24} {lang:3} {state}", file=sys.stderr, flush=True)
 
     if args.jobs > 1:
-        with ProcessPoolExecutor(args.jobs) as pool:
-            futures = {pool.submit(run_unit, *u, args.fresh): u for u in units}
-            for future in as_completed(futures):
-                if future.exception() is None:
-                    report(futures[future], future.result())
-                else:
-                    report(futures[future], error=future.exception())
+        for unit, count, error in run_parallel(units, args.jobs, args.fresh):
+            report(unit, count, error)
     else:
         for unit in units:
             try:

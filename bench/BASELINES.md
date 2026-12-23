@@ -37,7 +37,9 @@ cached outputs go to `bench/cache/`, which is not committed.
 | neural | `oliverguhr/spelling-correction-english-base` (BART), revision `0e395835`, transformers 5.27.1, torch 2.16.0 CPU | the model's generation settings, one thread | MIT |
 
 JamSpell's `setup.py` insists on SWIG 3. It builds with SWIG 4 once that version
-check is relaxed; nothing else is changed.
+check is relaxed; nothing else is changed. It stops the whole process when the locale
+`en_US.UTF-8` is missing. Without root, `localedef -i en_US -f UTF-8 DIR/en_US.utf8`
+and `LOCPATH=DIR` are enough.
 
 ## Languages
 

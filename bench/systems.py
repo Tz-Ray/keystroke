@@ -648,7 +648,9 @@ class Keystroke(System):
         if spec is None or spec.origin is None:
             return "missing"
         files = [p for p in Path(spec.origin).parent.rglob("*") if p.is_file()]
-        folders = [ROOT / "models", ROOT / "data"]
+        from keystroke.models import cache_dir
+
+        folders = [ROOT / "models", ROOT / "data", cache_dir()]
         folders += [Path(d) for d in os.environ.get("KEYSTROKE_MODELS", "").split(os.pathsep) if d]
         for folder in folders:
             files += [p for p in folder.rglob("*") if p.is_file()]

@@ -24,7 +24,7 @@ const PERSONAL: f32 = 10.8;
 #[derive(Clone, Debug, Default)]
 pub struct Model {
     pub lang: String,
-    /// Attribution and provenance, shown by `keystroke models`.
+    /// Attribution and provenance, shown by `keystroke notices`.
     pub notice: String,
     /// Lowercase words by id, specials first, then by falling count.
     pub words: Vec<String>,
@@ -128,7 +128,7 @@ fn read_groups(r: &mut Reader, limit: usize) -> Result<(Vec<u32>, Vec<WordId>)> 
     let mut at = 0u64;
     start.push(0);
     for _ in 0..groups {
-        at += r.int()?;
+        at = at.saturating_add(r.int()?);
         if at > total as u64 {
             return err("model: groups do not add up");
         }
@@ -141,7 +141,7 @@ fn read_groups(r: &mut Reader, limit: usize) -> Result<(Vec<u32>, Vec<WordId>)> 
     for g in 0..groups {
         let mut last = 0u64;
         for _ in start[g]..start[g + 1] {
-            last += r.int()?;
+            last = last.saturating_add(r.int()?);
             if last >= limit as u64 {
                 return err("model: unknown word id");
             }
@@ -305,6 +305,16 @@ impl Model {
         out
     }
 
+    /// What a model file says about its sources, without loading it.
+    pub fn notice_of(data: &[u8]) -> Result<String> {
+        let mut r = Reader { data, at: 0 };
+        if r.bytes(8).ok() != Some(MAGIC) {
+            return err("not a Keystroke model file");
+        }
+        r.string()?;
+        r.string()
+    }
+
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
         let mut r = Reader { data, at: 0 };
         if r.bytes(8).ok() != Some(MAGIC) {
@@ -334,6 +344,9 @@ impl Model {
             m.words[w] = last.clone();
             m.trusted[w] = v & 1 == 1;
         }
+        if n < SPECIALS.len() || m.words[..SPECIALS.len()] != SPECIALS {
+            return err("model: the special words are missing");
+        }
         for _ in 0..r.count()? {
             let w = r.int()? as u32;
             m.surface.insert(w, r.string()?);
@@ -353,7 +366,7 @@ impl Model {
         m.chars.alphabet = r.string()?.chars().collect();
         let mut key = 0u64;
         for _ in 0..r.count()? {
-            key += r.int()?;
+            key = key.saturating_add(r.int()?);
             let v = r.bytes(2)?;
             m.chars.grams.insert(key as u32, (v[0], v[1]));
         }

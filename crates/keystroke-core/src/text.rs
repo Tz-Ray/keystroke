@@ -55,6 +55,7 @@ pub struct Chunk {
 /// How a language writes its words.
 #[derive(Clone, Debug, Default)]
 pub struct Rules {
+    lang: String,
     lead: FxHashSet<String>,
     trail: FxHashSet<String>,
     elide: FxHashSet<String>,
@@ -134,9 +135,46 @@ fn is_apostrophe(c: char) -> bool {
     )
 }
 
-fn is_invisible(c: char) -> bool {
+pub fn is_invisible(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}' | '\u{feff}' | '\u{fe0f}')
 }
+
+/// Units and the like that are written against a number.
+const UNITS: [&str; 74] = [
+    "a", "b", "c", "d", "f", "g", "h", "i", "k", "l", "m", "p", "s", "t", "v", "w", "x", "bn",
+    "am", "pm", "hr", "hrs", "min", "mins", "sec", "secs", "ms", "yr", "yrs", "km", "cm", "mm",
+    "nm", "ft", "kg", "mg", "lb", "lbs", "oz", "ml", "cl", "kb", "mb", "gb", "tb", "kib", "mib",
+    "gib", "hz", "khz", "mhz", "ghz", "kw", "mw", "kv", "mv", "mah", "wh", "kwh", "kcal", "px",
+    "pt", "em", "rem", "dpi", "fps", "bps", "kbps", "mbps", "gbps", "mph", "kph", "kmh", "bit",
+];
+
+/// Endings that make a number an ordinal or a decade.
+const ENDINGS: [(&str, &[&str]); 10] = [
+    (
+        "fr",
+        &["er", "re", "e", "ère", "ème", "eme", "nd", "nde", "ième"],
+    ),
+    ("de", &["er", "ern", "ers", "mal", "fach"]),
+    ("nl", &["e", "de", "ste", "er", "ers"]),
+    ("sv", &["e", "or", "tal"]),
+    ("es", &["er", "º", "ª", "o"]),
+    ("pt", &["º", "ª", "o"]),
+    ("it", &["º", "ª", "o"]),
+    (
+        "ru",
+        &[
+            "й", "я", "е", "го", "му", "м", "х", "ая", "ый", "ой", "ое", "мм", "см", "км", "кг",
+            "г",
+        ],
+    ),
+    (
+        "uk",
+        &[
+            "й", "я", "е", "го", "му", "м", "х", "ті", "та", "те", "мм", "см", "км", "кг", "г",
+        ],
+    ),
+    ("el", &["ος", "η", "ο", "ης", "ου", "ων"]),
+];
 
 impl Rules {
     pub fn new(lang: &str) -> Rules {
@@ -148,6 +186,7 @@ impl Rules {
         };
         let flag = |k: &str| r[k].as_bool().unwrap_or(false);
         Rules {
+            lang: lang.to_owned(),
             lead: set("leading_apostrophe"),
             trail: set("trailing_apostrophe"),
             elide: set("elisions"),
@@ -407,7 +446,20 @@ impl Rules {
             let stop = input[at..end]
                 .find(|c| wordy(c) != word)
                 .map_or(end, |k| at + k);
-            if word {
+            let entity =
+                input[start..at].ends_with(['&', '#']) && input[stop..end].starts_with(';');
+            if word && entity && input[start..at].contains('&') {
+                // `&nbsp;`
+                out.push(Chunk {
+                    kind: Kind::Skip,
+                    start: at,
+                    end: stop,
+                    core: String::new(),
+                    tokens: vec![UNKNOWN.to_owned()],
+                    ends_sentence: false,
+                    shape: Shape::Plain,
+                });
+            } else if word {
                 self.run(input, at, stop, out);
             } else if self.ends(&input[at..stop], out.last()) {
                 if let Some(last) = out.last_mut() {
@@ -473,7 +525,7 @@ impl Rules {
         let core = self.normal(&input[a..b]);
         let kind = if !core.chars().any(is_digit) {
             Kind::Word
-        } else if core.chars().any(is_letter) {
+        } else if core.chars().any(is_letter) && !self.is_counted(&core) {
             Kind::Mixed
         } else {
             Kind::Number
@@ -487,6 +539,39 @@ impl Rules {
             ends_sentence: false,
             shape: Shape::Plain,
         });
+    }
+
+    /// Whether `core` is a number with its unit or ending: `10kg`, `2nd`, `5'inci`.
+    /// `5he` is not one, and neither is `3nd`.
+    fn is_counted(&self, core: &str) -> bool {
+        let rest = core.trim_start_matches(is_digit);
+        let digits = &core[..core.len() - rest.len()];
+        let Some(last) = digits.chars().next_back() else {
+            return false;
+        };
+        let mut letters = rest.chars();
+        match (letters.next(), letters.next()) {
+            (Some('\''), Some(_)) => return true,
+            // One of each may well be a slip: `9n`, `0f`.
+            (Some(c), None) if digits.len() == last.len_utf8() => {
+                return matches!(c, 'º' | 'ª') || last != '0' && matches!(c, 'k' | 'x' | 'g' | 'd')
+            }
+            _ => {}
+        }
+        let teen = digits.len() > 1 && digits.ends_with(['1', '2', '3']) && {
+            digits[..digits.len() - 1].ends_with('1')
+        };
+        let english = match last {
+            '1' if !teen => "st",
+            '2' if !teen => "nd",
+            '3' if !teen => "rd",
+            _ => "th",
+        };
+        self.lang == "en" && rest == english
+            || UNITS.contains(&rest)
+            || ENDINGS
+                .iter()
+                .any(|(l, e)| *l == self.lang && e.contains(&rest))
     }
 
     /// A single word, taken whole whatever it contains.

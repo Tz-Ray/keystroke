@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from . import __version__
+from ._core import __version__, model_notice
 from .corrector import Corrector
 from .layouts import languages, layouts
 from .models import download, installed, published
@@ -57,6 +57,7 @@ def _parser() -> argparse.ArgumentParser:
 
     commands.add_parser("languages", help="list the languages")
     commands.add_parser("layouts", help="list the keyboard layouts")
+    commands.add_parser("notices", help="show what the installed models were made from")
     return p
 
 
@@ -97,9 +98,12 @@ def _run(args: argparse.Namespace) -> None:
         if args.text:
             print(c.correct(" ".join(args.text)).text)
         else:
+            for stream in (sys.stdin, sys.stdout):
+                if hasattr(stream, "reconfigure"):
+                    stream.reconfigure(newline="")  # leave line ends as they are
             for line in sys.stdin:
-                end = "\n" if line.endswith("\n") else ""
-                print(c.correct(line.rstrip("\r\n")).text, end=end, flush=True)
+                body = line.rstrip("\r\n")
+                print(c.correct(body).text, end=line[len(body) :], flush=True)
     elif args.command == "suggest":
         c = _corrector(args)
         for s in c.suggest(args.word, left=args.left, right=args.right, count=args.count):
@@ -114,6 +118,8 @@ def _run(args: argparse.Namespace) -> None:
             state = "installed" if lang in here else "to download" if lang in there else "-"
             rows.append((lang, state, " ".join(ids)))
         _table(rows)
+    elif args.command == "notices":
+        _notices()
     elif args.command == "layouts":
         used: dict = {}
         for lang, ids in languages().items():
@@ -122,6 +128,14 @@ def _run(args: argparse.Namespace) -> None:
         rows = [("layout", "name", "languages")]
         rows += [(i, n, " ".join(used.get(i, []))) for i, n in sorted(layouts().items())]
         _table(rows)
+
+
+def _notices() -> None:
+    shared: dict[str, list[str]] = {}
+    for lang, path in sorted(installed().items()):
+        shared.setdefault(model_notice(path.read_bytes()).strip(), []).append(lang)
+    for notice, langs in shared.items():
+        print(f"{' '.join(langs)}\n\n{notice or '(no notice)'}\n")
 
 
 def main(argv: Optional[list[str]] = None) -> int:

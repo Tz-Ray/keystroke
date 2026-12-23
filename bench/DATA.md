@@ -243,10 +243,16 @@ occur in web crawls that language models are built from.
 lands somewhere near it; whatever is under it goes down, sometimes with a
 neighbour. Each hand also drifts slowly, some presses are too soft, some keys
 bounce, and hasty presses arrive in the wrong order. There is no table of
-likely errors, and nothing is shared with the engine except the key positions
-and layouts. The spread is tuned on dev sentences until 5, 15, 30 or 50% of the
-presses go wrong. Sentences that happen to come out right are kept: 190 of the
-3,000 in `synth-05` dev.
+likely errors. The spread is tuned on dev sentences until 5, 15, 30 or 50% of
+the presses go wrong. Sentences that happen to come out right are kept: 190 of
+the 3,000 in `synth-05` dev.
+
+**These sets favour Keystroke.** Its settings were tuned on other sentences
+mistyped by the same simulator (`tools/practice.py`), and both assume the same
+key positions, layouts and a finger that misses at random around a key. The
+other correctors have never seen such text. Read the results as what the
+approach can do when people err the way it assumes, and judge the systems by the
+sets of real typos.
 
 - `synth-shift`: one or both hands rest a column off (`hands`, `shift`), with
   2% ordinary mistakes on top.

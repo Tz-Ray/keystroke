@@ -48,7 +48,7 @@ function parts(text) {
   for (const line of text.split("\n")) {
     if (out.length) out.at(-1).gap += "\n";
     let typed = "";
-    for (const sentence of line.length > 160 ? line.match(/.+?[.!?…]+\s+|.+$/g) : [line]) {
+    for (const sentence of line.length > 160 ? line.match(/.+?[.!?…]+\s+|.+$/gs) : [line]) {
       typed += sentence;
       if (typed.length < 80) continue;
       const end = typed.trimEnd();

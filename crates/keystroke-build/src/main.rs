@@ -38,7 +38,7 @@ fn pack(lang: &str, dir: &Path, out: &Path) -> Res<()> {
     for line in BufReader::new(File::open(dir.join("vocab.tsv"))?).lines() {
         let line = line?;
         let f: Vec<&str> = line.split('\t').collect();
-        if f.len() < 4 || f[0].starts_with('<') || f[0] == "word" {
+        if f.len() < 4 || f[0].starts_with('<') {
             continue;
         }
         if f[2] != f[0] {

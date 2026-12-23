@@ -16,7 +16,11 @@ cached outputs go to `bench/cache/`, which is not committed.
 - For single-word sets, a system's ranked list starts with what `correct()`
   returns, followed by its other candidates.
 - Systems are run with default or author-recommended settings. None is tuned on
-  benchmark data.
+  benchmark data. Keystroke's settings were tuned on simulated typing, so the
+  `synth-*` sets favour it (see [`DATA.md`](DATA.md)).
+- Scores compare words. Case, punctuation around words, and symbols and emoji
+  that stand alone are not counted, so a system that loses one is not charged
+  for it. `--strict` counts them.
 
 ## Systems
 
@@ -42,7 +46,7 @@ check is relaxed; nothing else is changed.
 | symspell | en de es fr it ru |
 | hunspell | en de fr es pt it ru nl pl tr el uk sv ko vi |
 | aspell | en de fr es pt it ru nl pl tr el uk sv vi (no Korean dictionary exists) |
-| norvig | en de es fr it nl pt ru (measured in English only) |
+| norvig | en de es fr it nl pt ru (too slow to measure in all; the tables have English only) |
 | autocorrect | en es pt it ru pl tr el uk |
 | textblob | en |
 | jamspell | en fr ru |
@@ -112,11 +116,17 @@ repository states no licence. The Russian model is the small one it publishes. O
 ## Sampling
 
 Records are shuffled by a hash of their id, so every system sees the same ones.
-The dev table uses 300 records per set for English and 60 per set for each
-other language. norvig, textblob and neural are slow, so they run in English
-only, on the first 50 of those records. autocorrect is slow in Polish, Russian,
-Turkish and Ukrainian and runs on the first 10 there, and a "subset" table scores every system
-on exactly the same ones.
+The published table (`bench/results/test.md`) uses 1,000 test records per set
+for English and 200 per set for each other language, or all there are if there
+are fewer. autocorrect is slow in Polish, Russian, Turkish and Ukrainian and
+runs on the first 40 there. norvig, textblob and neural are slow everywhere, so
+the tables have them in English only, on the first 100 (`bench/results/test-slow.md`). The
+"subset" rows score every system on exactly the records that the slow ones got.
+
+The test records were scored once, after the engine, its settings and the models
+were final. Until then only dev records were looked at, to find faults and to
+choose between designs. The numeric settings were tuned on neither, but on
+practice text made for the purpose (`tools/practice.py`).
 
 ## Keystroke
 
@@ -135,14 +145,15 @@ naming a second layout changed at most 0.4 more of every 1,000 right words.
     pip install numpy regex pytest symspellpy pyspellchecker autocorrect textblob transformers torch swig
     pip install jamspell   # see the SWIG note above
     python bench/run.py --systems noop,symspell,hunspell --sets name.dev --out bench/results/name.json
-    python bench/run.py --systems ... --sets ... --limit 300 --limit-other 60 \
-        --slow-limit 50 --slow-limit-other 10 --jobs 3 --out bench/results/baselines-dev.json
+    python bench/run.py --systems keystroke,noop,jamspell,aspell,symspell,hunspell,autocorrect \
+        --sets clean.test,github.test,... --final --limit 1000 --limit-other 200 \
+        --slow-limit-other 40 --jobs 2 --out bench/results/test.json
 
 Hunspell and Aspell are built with `./configure --prefix=$PWD/bench/cache/prefix`.
 Dictionaries are expected under `bench/cache/dict/{libreoffice,symspell,jamspell}`,
 with LibreOffice files renamed to `<lang>.aff` and `<lang>.dic`. If the Hunspell
 library is missing, the `spylls` package is used instead.
 
-Latency depends on the machine and on what else it is doing. The published dev
+Latency depends on the machine and on what else it is doing. The published
 table was measured on a busy shared machine, so its times are too high and only
 roughly comparable between systems.

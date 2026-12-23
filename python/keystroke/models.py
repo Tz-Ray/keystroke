@@ -123,6 +123,8 @@ def download(
                         done += len(block)
                         if progress:
                             progress(done, total)
+                if length and done != int(length):
+                    raise ConnectionError(f"{url} broke off after {done} of {length} bytes")
             except urllib.error.URLError as e:
                 raise ConnectionError(f"could not download {url}: {e}") from e
         if want and digest.hexdigest() != want:

@@ -229,6 +229,97 @@ fn shifted_hands() {
 }
 
 #[test]
+fn spaces_that_are_no_plain_space_stay() {
+    let e = engine("en", "us", &ENGLISH);
+    for (typed, meant) in [
+        ("10\u{a0}people", "10\u{a0}people"),
+        ("the\u{3000}cat", "the\u{3000}cat"),
+        ("«\u{a0}teh cat\u{a0}»", "«\u{a0}the cat\u{a0}»"),
+        ("10\u{202f}000 people", "10\u{202f}000 people"),
+        ("\u{feff}teh cat", "\u{feff}the cat"),
+    ] {
+        assert_eq!(e.correct(typed).text, meant, "{typed:?}");
+    }
+    for space in ['\t', '\r', '\n', '\u{a0}', '\u{2028}'] {
+        for (a, b) in [("hel", "lo world"), ("th", "ecat"), ("teh", "cta")] {
+            let text = e.correct(&format!("{a}{space}{b}")).text;
+            assert_eq!(text.matches(space).count(), 1, "{a}{space:?}{b}: {text:?}");
+        }
+    }
+}
+
+#[test]
+fn numbers_with_letters_are_no_slips() {
+    let e = engine("en", "us", &ENGLISH);
+    for text in [
+        "the 2nd character is the 3rd",
+        "the 21st character",
+        "the cat is there 5pm",
+        "10kg",
+        "the 1980s",
+        "a&i",
+        "the&nbsp;cat",
+        "the main&#x27;cat",
+    ] {
+        assert_eq!(e.correct(text).text, text);
+    }
+    assert_eq!(e.correct("5he cat").text, "the cat");
+    assert_eq!(
+        engine("tr", "tr-q", &[("yedinci", 90.0), ("ve", 900.0)])
+            .correct("5'inci")
+            .text,
+        "5'inci"
+    );
+}
+
+#[test]
+fn links_survive_a_wrong_layout() {
+    let ru = [("ru".to_string(), "ru".to_string())];
+    let fix = |text: &str| corrector().correct(text, "en", "us", &ru).unwrap().text;
+    assert_eq!(
+        fix("ghbdtn rfr ltkf https://example.com/page?id=3"),
+        "привет как дела https://example.com/page?id=3"
+    );
+    assert_eq!(
+        fix("ghbdtn rfr ltkf me@example.com"),
+        "привет как дела me@example.com"
+    );
+}
+
+#[test]
+fn text_in_another_language_changes_word_by_word() {
+    let ru = [("ru".to_string(), "ru".to_string())];
+    let text = "привет мри как дела";
+    let o = corrector().correct(text, "en", "us", &ru).unwrap();
+    assert_eq!(o.text, "привет мир как дела");
+    let [c] = &o.changes[..] else {
+        panic!("{:?}", o.changes)
+    };
+    assert_eq!((c.from.as_str(), c.to.as_str()), ("мри", "мир"));
+    assert_eq!(&text[c.start..c.end], "мри");
+}
+
+#[test]
+fn unusable_models_and_options_are_errors() {
+    let mut m = Model::from_counts("en", &ENGLISH);
+    m.words[0] = "unk".into();
+    assert!(Model::from_bytes(&m.to_bytes()).is_err());
+    let mut o = Options::default();
+    o.params.regimes.clear();
+    assert!(Corrector::new(&data("geometry.json"), o).is_err());
+}
+
+#[test]
+fn text_without_spaces_does_not_take_forever() {
+    let e = engine("en", "us", &ENGLISH);
+    let text = "12,".repeat(40_000);
+    let began = std::time::Instant::now();
+    assert_eq!(e.correct(&text).text, text);
+    // Rescanning the text for every number took minutes.
+    assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+}
+
+#[test]
 fn unknown_language_is_an_error() {
     assert!(corrector().correct("x", "xx", "us", &[]).is_err());
     assert!(corrector().correct("x", "en", "nope", &[]).is_err());

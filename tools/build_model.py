@@ -6,7 +6,9 @@
 Mines misspellings from the corpus statistics, learns the habits behind them
 (for English also from how words sound), puts practice text aside for tuning,
 and packs everything into one file. Benchmark data is only read to keep its
-words out: with bench/data present, no misspelling of a test word is learned.
+words out: with bench/data present, no misspelling is learned for a word on the
+test side of the word lists (wikipedia, birkbeck, aspell). The sets of running
+text are not looked at.
 """
 
 import argparse

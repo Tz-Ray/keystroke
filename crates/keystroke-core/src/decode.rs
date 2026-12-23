@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::channel::{Channel, Params};
 use crate::layout::{strip_marks, Geometry, Layout, Stroke, FOREIGN};
@@ -74,7 +74,7 @@ impl Default for Options {
             form: 3.0,
             possessive: 4.0,
             repeated: 5.0,
-            mixed: 5.1,
+            mixed: 3.0,
             punctuation: 0.77,
             beam: 80,
             width: 10.0,
@@ -240,7 +240,9 @@ impl Engine {
         let mut ids = vec![];
         let mut cost = 0.0;
         for t in &chunk.tokens {
-            if t == text::NUMBER {
+            if t == text::NUMBER && chunk.kind != Kind::Mixed {
+                ids.push(NUM);
+            } else if t == text::NUMBER {
                 ids.push(NUM);
                 let letters = chunk.core.chars().filter(|&c| text::is_letter(c)).count();
                 // `mp3` is a name, `r9fblejs` hardly.
@@ -515,17 +517,17 @@ impl Engine {
         let mut out: Vec<Vec<Arc_>> = vec![];
         // Keys next to the letters that rarely stand at the edge of a word.
         let odd = |c: char| matches!(c, ';' | '[' | ']' | '\\' | '/' | '=' | '\'' | '`' | '-');
+        let mut names: FxHashMap<&str, usize> = FxHashMap::default();
+        for c in chunks.iter().filter(|c| c.shape == Shape::Name) {
+            *names.entry(&c.core).or_default() += 1;
+        }
         for (i, c) in chunks.iter().enumerate() {
             let mut arcs = vec![self.literal(c, i + 1)];
             // An unknown name that keeps coming back is probably right. Only
             // names: people do repeat `teh`.
             if matches!(c.shape, Shape::Name | Shape::First) && !self.is_known(c) {
-                let same = chunks
-                    .iter()
-                    .filter(|d| d.core == c.core && d.shape == Shape::Name);
-                let again = same
-                    .count()
-                    .saturating_sub(usize::from(c.shape == Shape::Name));
+                let same = names.get(c.core.as_str()).copied().unwrap_or(0);
+                let again = same - usize::from(c.shape == Shape::Name);
                 let most = 0.5 * self.options.lm_weight * self.model.chars.cost(&c.core);
                 arcs[0].fixed -= (self.options.repeated * again as f32).min(most);
             }
@@ -560,8 +562,14 @@ impl Engine {
                 if let Some(d) = chunks.get(i + 1) {
                     let gap = &input[c.end..d.start];
                     let near = gap.trim().chars().count() <= 1 && gap.chars().count() <= 2;
-                    let joinable =
-                        matches!(d.kind, Kind::Word | Kind::Mixed) && near && !gap.contains('\n');
+                    // Tabs, line breaks and fixed spaces are there on purpose.
+                    let typed = |k: char| match k.is_whitespace() {
+                        true => k == ' ',
+                        false => !self.deliberate(k),
+                    };
+                    let joinable = matches!(d.kind, Kind::Word | Kind::Mixed)
+                        && near
+                        && gap.chars().all(typed);
                     let suspect = |c: &Chunk| c.core.chars().count() < 2 || !self.is_known(c);
                     let joined = format!("{}{}", c.core, d.core);
                     if joinable && (suspect(c) || suspect(d) || self.model.id(&joined).is_some()) {
@@ -582,16 +590,28 @@ impl Engine {
         out
     }
 
+    /// Whether a mark takes Shift, as in `Q&A`. No slip on the way to a letter
+    /// adds that.
+    fn deliberate(&self, mark: char) -> bool {
+        let shifted = |s: &Stroke| s & 0xC0 != 0;
+        !text::is_letter(mark)
+            && self
+                .strokes_of(mark.encode_utf8(&mut [0; 4]))
+                .iter()
+                .any(shifted)
+    }
+
     /// Reads all that stands between two spaces as one run of presses, if chunk
     /// `i` is the first of several there: `fom[;exitu` for `complexity`.
     fn stretch(&self, input: &str, chunks: &[Chunk], i: usize, arcs: &mut Vec<Arc_>) {
         let c = &chunks[i];
-        let from = input[..c.start]
-            .rfind(char::is_whitespace)
-            .map_or(0, |k| k + 1);
-        if i > 0 && chunks[i - 1].end > from {
-            return;
-        }
+        let last = if i > 0 { chunks[i - 1].end } else { 0 };
+        let gap = input[last..c.start].char_indices();
+        let from = match gap.rev().find(|x| x.1.is_whitespace()) {
+            Some((k, space)) => last + k + space.len_utf8(),
+            None if i > 0 => return,
+            None => 0,
+        };
         let upto = input[c.end..]
             .find(char::is_whitespace)
             .map_or(input.len(), |k| c.end + k);
@@ -603,6 +623,7 @@ impl Engine {
                 c,
                 '.' | ',' | '?' | '!' | ':' | '(' | ')' | '"' | '\'' | '…'
             ) || matches!(c, '‘' | '’' | '“' | '”' | '«' | '»' | '„' | '*' | '_')
+                || text::is_invisible(c)
         };
         let start = c.start - input[from..c.start].trim_start_matches(plain).len();
         let end = last + input[last..upto].trim_end_matches(plain).len();
@@ -615,6 +636,9 @@ impl Engine {
         });
         let words = chunks[i..j].iter().all(|c| c.kind != Kind::Skip);
         if !words || !odd || covered && edges < 2 || end - start > 48 {
+            return;
+        }
+        if input[start..end].chars().any(|k| self.deliberate(k)) {
             return;
         }
         let hard = self.channel.regimes.len() - 1;

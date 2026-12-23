@@ -97,8 +97,10 @@ def run_unit(name, path, lang, limit, fresh=False):
     if not todo:
         return 0
     system.load(lang)
-    system.prepare(todo[0])
-    system.correct("the", lang, todo[0]["layout"])  # warm up, untimed
+    # Warm up, untimed: a system may have to build something for each keyboard.
+    for r in {(r["layout"], r.get("active")): r for r in todo}.values():
+        system.prepare(r)
+        system.correct("the", lang, r["layout"])
     saved = time.monotonic()
     for r in todo:
         text, layout = r["text"], r["layout"]

@@ -34,6 +34,12 @@ The Keystroke language models contain word and n-gram statistics derived from:
 - Sentences from Tatoeba (https://tatoeba.org), licensed under CC BY 2.0 FR.
 ```
 
+The English model also has spelling rules learned from the
+[CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict), Copyright (C)
+1993-2015 Carnegie Mellon University. Its BSD-style licence has to come along, so
+the text is in the model file, as the notice above is in every one. `keystroke
+notices` prints them.
+
 ## Lists used only at build time
 
 Two kinds of word lists are read during the build to decide which words count
@@ -95,6 +101,10 @@ history sums to 1.
 
 Perplexity is measured on the held-out sentences in `heldout.txt` (never used
 for training), per block, with the pruned model as written.
+
+"Trusted" is the share of words that this step vouches for.
+`tools/build_model.py` then doubts more of them, rare lower-case words that no
+dictionary has: 92% stay trusted in the finished English model.
 
 | lang | training tokens | vocabulary | trusted | n-grams (1 / 2 / 3) | ppl Tatoeba | ppl casual web | ppl other web |
 |---|---|---|---|---|---|---|---|

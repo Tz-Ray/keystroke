@@ -247,6 +247,12 @@ fn model_from_counts<'py>(
     Ok(PyBytes::new(py, &model.to_bytes()))
 }
 
+/// What a model file says about its sources.
+#[pyfunction]
+fn model_notice(data: &[u8]) -> PyResult<String> {
+    Model::notice_of(data).map_err(bad)
+}
+
 /// The engine's options and their defaults, as JSON.
 #[pyfunction]
 fn default_options() -> PyResult<String> {
@@ -270,6 +276,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add_class::<Engine>()?;
     m.add_function(wrap_pyfunction!(model_from_counts, m)?)?;
+    m.add_function(wrap_pyfunction!(model_notice, m)?)?;
     m.add_function(wrap_pyfunction!(default_options, m)?)?;
     m.add_function(wrap_pyfunction!(layout_index, m)?)?;
     m.add_function(wrap_pyfunction!(layout_files, m)?)?;

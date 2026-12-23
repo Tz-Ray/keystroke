@@ -56,6 +56,9 @@ pub struct Corrector {
 
 impl Corrector {
     pub fn new(geometry_json: &str, options: Options) -> Result<Self> {
+        if options.params.regimes.is_empty() {
+            return err("options: at least one way of typing (regime) is needed");
+        }
         Ok(Corrector {
             geometry: Geometry::from_json(geometry_json)?,
             options,
@@ -219,9 +222,13 @@ impl Corrector {
             if c.cost + extra < best.cost {
                 let to = c.text.clone();
                 let cost = c.cost + extra;
+                let as_typed = reading == Reading::Direct;
                 best = outcome(c, reading, lang, layout);
                 best.cost = cost;
                 best.literal_cost = literal_cost;
+                if as_typed {
+                    return; // its changes are changes of the typed text
+                }
                 best.changes = if to == text {
                     vec![]
                 } else {
@@ -348,6 +355,15 @@ pub fn reread(text: &str, from: &Layout, to: &Layout) -> Option<String> {
     map_strokes(text, from, to, Some)
 }
 
+/// A link or an e-mail address, which no layout mix-up looks like.
+fn is_address(piece: &str) -> bool {
+    let mail = |(name, host): (&str, &str)| {
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+');
+        !name.is_empty() && name.chars().all(plain) && host.trim_end_matches('.').contains('.')
+    };
+    piece.contains("://") || piece.starts_with("www.") || piece.split_once('@').is_some_and(mail)
+}
+
 fn map_strokes(
     text: &str,
     from: &Layout,
@@ -360,6 +376,10 @@ fn map_strokes(
     let mut ok = true;
     let flush = |out: &mut String, run: &mut Vec<Stroke>, piece: &str| {
         run.clear();
+        if is_address(piece) {
+            out.push_str(piece); // pasted, or typed with care
+            return true;
+        }
         for s in from.strokes(piece) {
             match f(s) {
                 Some(s) if to.char_of(s).is_some() => run.push(s),

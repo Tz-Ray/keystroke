@@ -7,10 +7,11 @@ Writes synth-05, synth-15, synth-30, synth-50 (the number is the percentage of
 wrong key presses), synth-shift (a hand resting one column off) and
 synth-layout (another layout is active).
 
-The simulation knows nothing about the engine. It has no table of likely
-errors and no edit operations: a finger aims at the middle of a key, lands
-somewhere else, and whatever lies under it goes down. It reads only
-data/geometry.json and data/layouts/*.json.
+The simulation has no table of likely errors and no edit operations: a finger
+aims at the middle of a key, lands somewhere else, and whatever lies under it
+goes down. It reads only data/geometry.json and data/layouts/*.json. The engine
+does not use it, but its settings were tuned on text that this simulation
+mistyped (tools/practice.py), which gives it an advantage on these sets.
 """
 
 from __future__ import annotations

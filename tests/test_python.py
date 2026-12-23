@@ -1,6 +1,7 @@
 """The Python package, with a small model that the tests build themselves."""
 
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -211,6 +212,16 @@ def test_download(model_dir, tmp_path, monkeypatch):
     assert keystroke.find_model("ru") == path
 
 
+def test_download_that_breaks_off(model_dir, monkeypatch):
+    class Reply(io.BytesIO):
+        headers = {"Content-Length": "1000"}
+
+    monkeypatch.setenv("KEYSTROKE_MODEL_URL", "https://example.org")
+    monkeypatch.setattr(models.urllib.request, "urlopen", lambda *_, **__: Reply(b"x" * 500))
+    with pytest.raises(ConnectionError, match="500 of 1000"):
+        keystroke.download("xx")
+
+
 def test_download_refuses_the_wrong_file(model_dir, tmp_path, monkeypatch):
     monkeypatch.setattr(models, "published", lambda: {"ru": {"sha256": "0" * 64, "size": 1}})
     monkeypatch.setenv("KEYSTROKE_MODEL_URL", model_dir.as_uri())
@@ -241,6 +252,11 @@ def test_command_line(model_dir, monkeypatch, capsys):
     assert "error: no model for language 'de'" in capsys.readouterr().err
 
 
+def test_command_line_notices(model_dir, capsys):
+    assert cli.main(["notices"]) == 0
+    assert capsys.readouterr().out.startswith("en ru\n")
+
+
 def test_command_line_own_words(model_dir, tmp_path, capsys):
     own = tmp_path / "words.txt"
     own.write_text("Zhanna\n\nkubectl\n", "utf-8")
@@ -257,7 +273,7 @@ def test_command_line_reads_lines(model_dir):
         env=env,
         check=True,
     )
-    assert done.stdout.decode().splitlines() == ["hello world", "", "the cat"]
+    assert done.stdout == b"hello world\r\n\nthe cat"
 
 
 def test_model_list_tool(model_dir, tmp_path):

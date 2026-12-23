@@ -70,7 +70,9 @@ The settings in `Options` and `Params` were tuned on *practice text*: held-out
 web sentences, mistyped by simulated hands (`bench/synth.py`) or given mined
 misspellings (`tools/practice.py`). The benchmark sets of real typos took no
 part in that. Most of them have licences that forbid it or leave it unclear,
-and a score on data that a system was tuned on says little anyway.
+and a score on data that a system was tuned on says little anyway. One setting
+was chosen by hand: practice text has no numbers in it, so `mixed`, which guards
+words like `log4j`, comes from raw web lines.
 
 ## Parts
 

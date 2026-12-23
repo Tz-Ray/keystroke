@@ -214,6 +214,7 @@ impl Corrector {
         }
         let share = engine.unknown_share(text);
         let unreadable = share >= UNREADABLE;
+        let nonsense = engine.nonsense_share(text);
         let mut consider = |c: Correction, extra: f32, reading, lang: &str, layout: &str| {
             if c.cost + extra < best.cost {
                 let to = c.text.clone();
@@ -244,7 +245,7 @@ impl Corrector {
                         continue;
                     };
                     // A full search is slow on nonsense, so look first.
-                    if engine.unknown_share(&t) >= share {
+                    if engine.nonsense_share(&t) >= nonsense {
                         continue;
                     }
                     let reading = Reading::ShiftedHands {
@@ -267,7 +268,11 @@ impl Corrector {
         }
         // The text may simply be in another of the languages. How little sense
         // it makes in the best of them:
-        let mut share = if engine.can_type(text) { share } else { 1.0 };
+        let (mut share, mut nonsense) = if engine.can_type(text) {
+            (share, nonsense)
+        } else {
+            (1.0, 1.0)
+        };
         for (other_lang, other_layout) in &ways[1..] {
             let other = self.engine(other_lang, other_layout)?;
             if other.can_type(text) {
@@ -276,6 +281,7 @@ impl Corrector {
                     continue; // it makes more sense as it is
                 }
                 share = strange;
+                nonsense = nonsense.min(other.nonsense_share(text));
                 let direct = other.correct(text);
                 consider(direct, 1.0, Reading::Direct, other_lang, other_layout);
             }
@@ -296,7 +302,7 @@ impl Corrector {
                         continue;
                     };
                     let engine = self.engine(meant_lang, meant)?;
-                    if engine.unknown_share(&t) >= share {
+                    if engine.nonsense_share(&t) >= nonsense {
                         continue;
                     }
                     let reading = Reading::WrongLayout {

@@ -928,6 +928,18 @@ impl Engine {
         self.unknown_words(input) as f32 / words.max(1) as f32
     }
 
+    /// The share of a text that is no plain known word. Read with the wrong
+    /// keys, a word may come out as what looks like a path or a file name.
+    pub fn nonsense_share(&self, input: &str) -> f32 {
+        let chunks = self.rules.chunks(input);
+        let odd = |c: &&Chunk| match c.kind {
+            Kind::Word => !self.is_known(c),
+            Kind::Mixed | Kind::Skip => true,
+            Kind::Number => false,
+        };
+        chunks.iter().filter(odd).count() as f32 / chunks.len().max(1) as f32
+    }
+
     /// How many words of the text the vocabulary does not have.
     pub fn unknown_words(&self, input: &str) -> usize {
         let chunks = self.rules.chunks(input);

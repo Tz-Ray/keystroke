@@ -1,3 +1,64 @@
 {
-  "models": {}
+  "models": {
+    "de": {
+      "sha256": "dcbfa152a9ec75bc614699d5a2b250398d3cbd2e85792dd921ae95287bf4db75",
+      "size": 16687444
+    },
+    "el": {
+      "sha256": "bfaf302954bdd31895f22ef9ee7f96e46715169813f488ea2240d712623fac2b",
+      "size": 13534974
+    },
+    "en": {
+      "sha256": "bb0f4eca6765e023a85d74408d6b091bd69adf1e324514e763a8b4936036a34a",
+      "size": 15405867
+    },
+    "es": {
+      "sha256": "4d870492508bd308031cd857663c22360317ba3bfa76b1b8f13eb231129ddead",
+      "size": 12114226
+    },
+    "fr": {
+      "sha256": "338d7105c4e0d1a6d1b4011dd07128ef604d55c41319bdb2720dfee248918aac",
+      "size": 11600628
+    },
+    "it": {
+      "sha256": "6711ce204012daf3ad572def9319e3c4d7f273d80660cdf311ed75eab8a8c54c",
+      "size": 12434196
+    },
+    "ko": {
+      "sha256": "a6238c91637f47e8ca6f50cedf2268dd2fa1d93e30c2f4948392895904b8e967",
+      "size": 15352134
+    },
+    "nl": {
+      "sha256": "7961afc3ba2193e9491a4caf7fdb62efbe924783a878caa6b5ff103485ec5bb8",
+      "size": 12482930
+    },
+    "pl": {
+      "sha256": "1e33a663135cf77bf964445acba3e9bb9b8edc9deb82e364a50ce11adb4eecf1",
+      "size": 14663035
+    },
+    "pt": {
+      "sha256": "3ffe6566ede768417c2a8b02acae08d9c48a745b078c7a31f929250bc202bf3a",
+      "size": 12005043
+    },
+    "ru": {
+      "sha256": "950a2f6cd7c55b672d9cd572a983b2eeca037a07d76800ab1d27da1aa8b50054",
+      "size": 15641423
+    },
+    "sv": {
+      "sha256": "7002e63803f2fdb525a1ca4f497cb968d0fc3b5718edba5e18f2bbdcea458f5c",
+      "size": 13002498
+    },
+    "tr": {
+      "sha256": "03e2d2d6571738263f8e57179362ab627c9c4e90e5529e804e68750c92d03d56",
+      "size": 14468815
+    },
+    "uk": {
+      "sha256": "73ba379e4c1a4504148d42bce4b49fc45efe82782b3752d6da55bdbf3f0908c9",
+      "size": 16130900
+    },
+    "vi": {
+      "sha256": "d2c583d2abcefc9b203b5dbd970fd48adc73372372e8004f1cbc2bcc5658bfaf",
+      "size": 9010994
+    }
+  }
 }

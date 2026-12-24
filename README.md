@@ -7,6 +7,9 @@ $ keystroke fix "the main vhatixyrt of this stpry"
 the main character of this story
 ```
 
+**[Try it in your browser](https://tz-ray.github.io/keystroke/)**. The text stays on your
+computer; a language is a download of 9 to 17 MB.
+
 `vhatixyrt` shares two letters in place with `character`, so a spelling
 corrector cannot connect them. On a keyboard, almost every one of those presses
 landed next to the key it was aimed at. Keystroke models the hands on the
@@ -187,7 +190,8 @@ $ keystroke fix --also ru "ghbdtn rfr ltkf"
 ```
 
 In a browser: `crates/keystroke-wasm` is the same engine as WebAssembly, and
-`demo/` is a page that uses it. `tools/build_demo.sh` builds both.
+`demo/` is [the page that uses it](https://tz-ray.github.io/keystroke/).
+`tools/build_demo.sh` builds both.
 
 ## How it works
 

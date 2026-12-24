@@ -1,0 +1,50 @@
+# Publishes the demo page. Started by hand, never by a push.
+name: Demo
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: models
+          path: build/published
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+      - name: Install wasm-bindgen and wasm-opt
+        run: |
+          version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' crates/keystroke-wasm/Cargo.toml)
+          cargo install wasm-bindgen-cli --version "$version" --locked --root build/tools/wb
+          npm install --prefix build/tools --no-audit --no-fund binaryen@132.0.0
+      - run: tools/build_demo.sh build/published/v1
+      - name: The models are the ones the package lists
+        run: cmp python/keystroke/models.json dist/demo/models/index.json
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist/demo
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
